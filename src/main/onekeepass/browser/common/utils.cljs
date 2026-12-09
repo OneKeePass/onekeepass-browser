@@ -115,8 +115,15 @@
 (defn is-firefox-browser? []
   (= (get-browser-name) "Firefox"))
 
-(defn lstr [txt-key]
-  (let [msg (js/chrome.i18n.getMessage txt-key)]
-    #_(okp-println "Message for txt-key" txt-key "is" msg)
-    (if-not (str/blank? msg) msg
-            (str "No translation is found for the message key" txt-key))))
+(defn lstr
+  "The message of 'txt-key' in the browser's language. 'substitutions' (strings)
+   fill the message's placeholders ($1 ... in the 'content' of its placeholders)"
+  ([txt-key]
+   (lstr txt-key nil))
+  ([txt-key substitutions]
+   (let [msg (if (seq substitutions)
+               (js/chrome.i18n.getMessage txt-key (clj->js (mapv str substitutions)))
+               (js/chrome.i18n.getMessage txt-key))]
+     #_(okp-println "Message for txt-key" txt-key "is" msg)
+     (if-not (str/blank? msg) msg
+             (str "No translation is found for the message key" txt-key)))))

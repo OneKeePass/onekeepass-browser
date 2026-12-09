@@ -43,6 +43,9 @@
 
 (def ^:private  entry-list-popup-iframe-element-store (atom nil))
 
+;; The input the anchored entry list popup was last opened under
+(def ^:private entry-list-anchor-input (atom nil))
+
 (defn- form-element-id [tag-name]
   (str tag-name "-id"))
 
@@ -340,6 +343,13 @@
 
     (content-iframe-messaging/init-content-iframe-message-channel iframe-element)))
 
+(defn send-popup-db-status
+  "Passes the app's answer on whether there is anything to fill on this page to the
+   main popup. Dropped when the popup was closed before the answer came"
+  [{:keys [reason]}]
+  (when (js/document.getElementById (form-element-id OKP_DRAGGBLE_BOX_TAG_NAME))
+    (content-iframe-messaging/send-popup-db-status-message reason)))
+
 (defn create-main-popup
   "Launches the iframe based main popup window when the content script receives the popup action message.
    This is fn is registred as a callback 
@@ -489,6 +499,7 @@
    (e.g Charles schwab)."
   []
   (remove-host-element-by-id (form-element-id OKP_ENTRY_LIST_TAG_NAME))
+  (reset! entry-list-anchor-input nil)
   (let [{:keys [host-element iframe-element handle-element]}
         (create-entry-list-popup-internal
          {:iframe-src       "entry_list_popup.html"
@@ -507,7 +518,8 @@
   (let [focused-input (common-ui/deep-active-element)]
     #_(u/okp-console-log "Focused input in 'create-entry-list-popup-anchored' is " focused-input)
     (when (or (= focused-input (context/username-in-page))
-              (= focused-input (context/password-in-page)))
+              (= focused-input (context/password-in-page))
+              (context/code-input? focused-input))
       ;; Close any existing entry list popup first so moving from one login field to
       ;; another (e.g username -> password) shows a single popup, not one under each.
       ;; (The fixed/passkey paths already do this; the anchored path relied on the racy
@@ -520,8 +532,17 @@
                                        :host-left left
                                        :host-top top
                                        :width width})]
+        (reset! entry-list-anchor-input focused-input)
         (listener-store/add-entry-list-outside-clicked-listener (entry-list-outside-click-handler focused-input))
         (setup-entry-list-popup iframe-element)))))
+
+(defn entry-list-popup-open-for?
+  "True when the anchored entry list popup is currently in the page and was opened under 'input'"
+  [input]
+  (boolean
+   (and (some? input)
+        (identical? input @entry-list-anchor-input)
+        (js/document.getElementById (form-element-id OKP_ENTRY_LIST_TAG_NAME)))))
 
 (defn create-entry-list-popup
   "Called to launch iframe based entry list. When the login fields are inside a

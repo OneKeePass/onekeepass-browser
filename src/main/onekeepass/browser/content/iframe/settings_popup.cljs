@@ -5,6 +5,7 @@
   (:require
    [applied-science.js-interop :as j]
    [onekeepass.browser.common.message-type-names :refer [RESIZE_IFRAME_SETTINGS]]
+   [onekeepass.browser.common.okp-theme :as okp-theme]
    [onekeepass.browser.common.mui-components
     :refer [mui-box mui-button mui-divider mui-stack mui-typography]]
    [onekeepass.browser.common.site-matching :as site-matching]
@@ -252,4 +253,4 @@
 (defn init []
   (iframe-content-messaging/init-content-connection)
   (init-auto-resize)
-  (rd/render [main-content] (.getElementById ^js/Window js/document "settings_popup")))
+  (rd/render [okp-theme/themed [main-content]] (.getElementById ^js/Window js/document "settings_popup")))

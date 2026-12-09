@@ -3,6 +3,7 @@
    [applied-science.js-interop :as j]
    [clojure.string :as str]
    [onekeepass.browser.common.mui-components :as m]
+   [onekeepass.browser.common.okp-theme :as okp-theme]
    [onekeepass.browser.common.utils :refer [okp-println]]))
 
 
@@ -24,22 +25,19 @@
                         (js/parseFloat font-size-str)
                         16)]
 
+    ;; The shared popup theme, plus what the shadow dom needs. Buttons here are
+    ;; contained by default, as they were before the shared theme
     (m/create-theme
      (clj->js
-      {;; Tells Material UI what the font-size on the html element is 
-       :typography {:htmlFontSize font-size-num}
-       :components
-       {:MuiPopover {:defaultProps {:container shadow-root}}
-        :MuiPopper  {:defaultProps {:container shadow-root}}
-        ;;:MuiTooltip  {:defaultProps {:container shadow-root}}
-        :MuiModal   {:defaultProps {:container shadow-root}}
-        :MuiButton
-        {:defaultProps
-         {:variant "contained"
-          :color "secondary"
-          :disableElevation true
-          :disableRipple false
-          :size "small"}}}}))))
+      (-> okp-theme/theme-options
+          ;; Tells Material UI what the font-size on the html element is
+          (assoc :typography {:htmlFontSize font-size-num})
+          (update :components merge
+                  {:MuiPopover {:defaultProps {:container shadow-root}}
+                   :MuiPopper  {:defaultProps {:container shadow-root}}
+                   ;;:MuiTooltip  {:defaultProps {:container shadow-root}}
+                   :MuiModal   {:defaultProps {:container shadow-root}}})
+          (assoc-in [:components :MuiButton :defaultProps :variant] "contained"))))))
 
 (def ^:private roboto-font-stylesheets
   ["fonts/roboto/300.css"

@@ -7,6 +7,7 @@ OneKeePass Browser is a browser extension for Chrome and Firefox that connects t
 - **OneKeePass desktop application** installed on your computer (macOS, Linux, or Windows)
 - **Supported browser**: Google Chrome, Brave or Mozilla Firefox
 - The desktop application must be **running** with at least one KeePass database open whenever you use the extension
+- Filling TOTP codes, preferring the exact site address, and leaving passkey-only entries out of the password list need OneKeePass desktop **0.28.0 or later**
 
 ## Setup
 
@@ -44,13 +45,40 @@ This approval is a one-time step. The pairing is remembered for future sessions.
 
 When you navigate to a login page, the extension automatically detects username and password fields. A small OneKeePass icon appears inside the detected input fields. The extension matches the current website's URL against entries stored in your open KeePass database(s).
 
+The icon also shows whether there is anything to fill. It is greyed out with a small amber dot when:
+
+- the extension is not connected to the desktop app
+- no browser connection enabled database is open, or all open ones are locked
+- no entry matches the site
+
+Hover over the icon to see the reason, and click it for details or to connect.
+
 ### Filling Credentials
 
-1. Click on a username or password input field
+1. Click on a username or password input field, or on the OneKeePass icon in it
 2. A popup appears showing matching entries from your open database(s)
    - Entries are grouped by database name if multiple databases are open
    - Each entry shows its title and username
 3. Click the entry you want -- the username and password fields are filled automatically
+
+The list does not open by itself when a page puts the cursor in a login field on page load. Click the field to open it.
+
+Entries that hold a passkey but no password are not listed here. Use them from the site's passkey sign-in instead.
+
+### Which Entries Match
+
+- **Exact site address first.** If an entry is saved for the exact site address (for example `login.example.com`), only those entries are listed. Entries saved for other parts of the same domain are listed only when nothing matches the exact address. `www.example.com` and `example.com` count as the same address. To list every entry for the whole domain instead, change the matching option in the desktop app's Browser Integration settings.
+- **Embedded login forms.** When a login form is embedded in another site's page, entries are matched against the embedded form's address, not the address shown in the browser's address bar.
+
+If an entry you expect is missing, add the page's address to the entry's **URL or Additional URLs** field.
+
+### Filling TOTP Codes
+
+Many sites ask for a one-time code after you sign in with your password. When OneKeePass detects such a code field, clicking it shows your matching entries that have TOTP set up. The entry you just used to sign in is listed first. Click an entry and its current code is filled in.
+
+- The list does not appear when no entry with TOTP matches the site
+- Only the current code is sent to the browser, never the TOTP secret
+- Filling a username and password never fills a code at the same time
 
 ### When No Matches Are Found
 
@@ -79,7 +107,7 @@ Passkey support is **enabled by default**. To toggle it:
 
 When a website asks you to create a passkey, OneKeePass intercepts the request and shows a "Save Passkey" popup that guides you through these steps:
 
-1. **Select database** -- choose which open database to store the passkey in (auto-selected if only one is open)
+1. **Select database** -- choose which open database to store the passkey in (the database active in the desktop app, or the only open one, is pre-selected)
 2. **Choose group** -- pick an existing group or create a new one
 3. **Choose entry** -- pick an existing entry or create a new one to store the passkey
 4. Click **Save Passkey** to complete
@@ -144,7 +172,9 @@ When you click the OneKeePass icon in the browser toolbar, the popup provides th
 | Gear | **Settings** | Opens the extension settings panel (passkey support and disabled sites) |
 | Cyclone | **Redetect** | Rescans the page for login fields. Useful when a page loads content dynamically (e.g., a login form appears after clicking a button). Hidden when the current site is disabled |
 
-The popup also shows a **Disable on this site** / **Enable on this site** control for managing the current site (see [Disabling OneKeePass on Specific Sites](#disabling-onekeepass-on-specific-sites)).
+The popup also tells you when no database is open (or all open databases are locked) and when no entry matches the current site.
+
+It also shows a **Disable on this site** / **Enable on this site** control for managing the current site (see [Disabling OneKeePass on Specific Sites](#disabling-onekeepass-on-specific-sites)).
 
 If the desktop app is not running or the connection is lost, a **Connect** button appears to re-establish the connection.
 
@@ -172,8 +202,10 @@ If the desktop app is not running or the connection is lost, a **Connect** butto
 
 ### "No matching entry is found for this login url"
 
-- Check that the website URL is stored in the entry's URL field in your KeePass database
+- Check that the website URL is stored in the entry's URL or Additional URLs field in your KeePass database
 - The extension matches entries based on URL -- if the stored URL does not match the current page, no entries will appear
+- If the login form is embedded in the page, add the embedded form's address, not the address shown in the browser's address bar
+- If entries for another part of the same domain are not listed, see [Which Entries Match](#which-entries-match)
 
 ### Extension does not detect login fields
 

@@ -2,12 +2,15 @@
   (:require
    [onekeepass.browser.common.message-type-names :refer [BACKGROUND_ERROR
                                                          CLOSE_PASSKEY_POPUP
+                                                         ENTRY_LIST_STATUS
                                                          NO_BROWSER_ENABLED_DB
                                                          NO_MATCHING_ENTRIES
                                                          NO_MATCHING_PASSKEYS
                                                          POPUP_ACTION
+                                                         POPUP_DB_STATUS
                                                          REDETECT_FIELDS
                                                          SELECTED_ENTRY_DETAIL
+                                                         SELECTED_ENTRY_OTP
                                                          SHOW_ENTRY_LIST
                                                          SHOW_PASSKEY_CREATE_POPUP
                                                          SHOW_PASSKEY_GROUPS
@@ -17,7 +20,9 @@
    [onekeepass.browser.content.events.popup] ;;[onekeepass.browser.content.form-fields-2 :as form-fields]
    [onekeepass.browser.content.form-fields :as form-fields]
    [onekeepass.browser.content.iframe.popup-host :as popup-host]
-   [onekeepass.browser.content.mutation-tracking :as mt]))
+   [onekeepass.browser.content.inject.input-field-okp-icon :as input-field-okp-icon]
+   [onekeepass.browser.content.mutation-tracking :as mt]
+   [onekeepass.browser.content.otp-fields :as otp-fields]))
 
 ;; https://github.com/applied-science/js-interop?tab=readme-ov-file
 
@@ -64,12 +69,21 @@
 ;; has disabled this site (the disabled-sites list in okp-settings); since these
 ;; handlers are then never registered, the background's SHOW_ENTRY_LIST / fill
 ;; messages are simply ignored on such a page.
+(defn- identify-fields
+  "Login fields and the 2FA code field are looked for together, so a code field
+   that appears after the password step of a single page login is found too"
+  [& args]
+  (apply form-fields/identify-page args)
+  (otp-fields/identify-code-fields))
+
 (defn- start-login-detection []
   (messaging-event/register-message-handlers
-   {REDETECT_FIELDS form-fields/identify-page
+   {REDETECT_FIELDS identify-fields
 
     SHOW_ENTRY_LIST popup-host/create-entry-list-popup
-    SELECTED_ENTRY_DETAIL form-fields/fill-inputs})
+    ENTRY_LIST_STATUS input-field-okp-icon/set-entry-list-status
+    SELECTED_ENTRY_DETAIL form-fields/fill-inputs
+    SELECTED_ENTRY_OTP otp-fields/fill-code})
 
   ;; Register to observe any div or form nodes added dynamically that may carry
   ;; the login fields. Debounced + gated (detect-on-mutation) so a churny but
@@ -77,12 +91,12 @@
   ;; TODO: Needs to check more sites as in some sites we need to use 'Redetect' action
   ;; (mt/inputs-on-dom-observation detect-on-mutation)
 
-  (mt/inputs-on-dom-observation form-fields/identify-page)
+  (mt/inputs-on-dom-observation identify-fields)
 
   ;; Initial pass. Unconditional (not behind the light-DOM password check) so a
   ;; login whose inputs live in shadow DOM (e.g hbomax, troweprice) is still
   ;; detected at load.
-  (form-fields/identify-page))
+  (identify-fields))
 
 ;; This is the content script's entry point
 ;; See shadow-cljs.edn where this fn is refered in ':init-fn onekeepass.browser.content/init'
@@ -107,6 +121,7 @@
     ;;   passkeys-enabled setting
     (messaging-event/register-message-handlers
      {POPUP_ACTION popup-host/create-main-popup
+      POPUP_DB_STATUS popup-host/send-popup-db-status
 
       CLOSE_PASSKEY_POPUP popup-host/close-passkey-popup
       SHOW_PASSKEY_LIST popup-host/create-passkey-list-popup

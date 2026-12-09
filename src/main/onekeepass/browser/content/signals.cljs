@@ -20,12 +20,24 @@
    the expected keyword (should be added to the list) 
   "
   [^js/HTMLFormElement form]
-  (j/let [^:js {:keys [action baseURI]} form]
-    {:form-action-login (or (.test regex-utils/login-action-combined-regex action)
+  ;; The form's 'action' property falls back to the page URL when the attribute is
+  ;; absent, so it is only tested when the page set it explicitly; otherwise the
+  ;; page URL would be counted twice.
+  (j/let [^:js {:keys [action baseURI]} form
+          action (when (j/call form :hasAttribute "action") action)]
+    {:form-action-login (or (and action (.test regex-utils/login-action-combined-regex action))
                             (.test regex-utils/login-action-combined-regex baseURI))
 
-     :form-action-signup (or (.test regex-utils/signup-action-combined-regex action)
+     :form-action-signup (or (and action (.test regex-utils/signup-action-combined-regex action))
                              (.test regex-utils/signup-action-combined-regex baseURI))}))
+
+;; A button's formAction falls back to the form's action and then the page URL,
+;; and its baseURI is always the page URL - both already tested once by
+;; form-action-signals. Only a formaction the page set on the button itself is a
+;; separate signal.
+(defn- explicit-form-action [btn]
+  (when (j/call btn :hasAttribute "formaction")
+    (j/get btn :formAction)))
 
 (defn- login-action-button-signals
   "We try to locate the submit button and extract info to identify login/signup "
@@ -33,21 +45,20 @@
   (println "Buttons found size in login-action-button-signals " (count form-buttons))
   (reduce
    (fn [acc btn]
-     (j/let [^:js {:keys [type innerText outerText textContent formAction baseURI tagName]} btn]
+     (j/let [^:js {:keys [type innerText outerText textContent tagName]} btn]
        (u/okp-println "DEBUG: login-action-button-signals tagName type innerText outerText " tagName type innerText outerText)
        ;;  (js/console.log "Btn considering " btn)
 
        (let [inner-text (.test regex-utils/login-keywords-regex innerText)
              text-content (.test regex-utils/login-keywords-regex textContent)
              outer-text (.test regex-utils/login-keywords-regex outerText)
-             form-action (.test regex-utils/login-action-combined-regex formAction)
-             base-uri (.test regex-utils/login-action-combined-regex baseURI)]
-         (if (or inner-text text-content outer-text form-action base-uri)
+             form-action (boolean (some->> (explicit-form-action btn)
+                                           (.test regex-utils/login-action-combined-regex)))]
+         (if (or inner-text text-content outer-text form-action)
            (reduced {:inner-text inner-text
                      :text-content text-content
                      :outer-text outer-text
                      :form-action form-action
-                     :base-uri base-uri
                      :form-submit-button btn})
            acc))))
 
@@ -57,19 +68,18 @@
   ;; (println "Buttons found size in signup-action-button-signals " (count form-buttons))
   (reduce
    (fn [acc btn]
-     (j/let [^:js {:keys [type innerText outerText textContent formAction baseURI tagName]} btn]
+     (j/let [^:js {:keys [innerText outerText textContent]} btn]
        ;; (println "signup-action-button-signals tagName type innerText outerText " tagName type innerText outerText)
        (let [inner-text (.test regex-utils/signup-keywords-regex innerText)
              text-content (.test regex-utils/signup-keywords-regex textContent)
              outer-text (.test regex-utils/signup-keywords-regex outerText)
-             form-action (.test regex-utils/signup-action-combined-regex formAction)
-             base-uri (.test regex-utils/signup-action-combined-regex baseURI)]
-         (if (or inner-text text-content outer-text form-action base-uri)
+             form-action (boolean (some->> (explicit-form-action btn)
+                                           (.test regex-utils/signup-action-combined-regex)))]
+         (if (or inner-text text-content outer-text form-action)
            (reduced {:inner-text inner-text
                      :text-content text-content
                      :outer-text outer-text
                      :form-action form-action
-                     :base-uri base-uri
                      :form-submit-button btn})
            acc))))
 
@@ -131,6 +141,9 @@
 (def ^:private form-submit-button-role-query
   "[role=button]")
 
+(def ^:private form-type-button-query
+  "button[type=button]")
+
 ;; checkVisibility resolves ancestor display:none too, so a button hidden because
 ;; of its parent is also reported hidden. Chrome 105+, Firefox 106+ (already
 ;; relied upon elsewhere in the extension).
@@ -166,6 +179,18 @@
 
         ;; Possible login signals
         login-btn-signals (login-action-button-signals buttons)
+
+        ;; Some SPAs make the login control a type="button" and submit from its
+        ;; click handler (e.g yonoretail.sbi.bank.in), so the tiers above only see
+        ;; helpers such as a show-password toggle. When none of those carries login
+        ;; text, the form's visible type="button" buttons are checked too. Keyword
+        ;; gated, so a toggle or keypad button adds nothing.
+        login-btn-signals (if (empty? login-btn-signals)
+                            (->> (j/call form :querySelectorAll form-type-button-query)
+                                 array-seq
+                                 (filterv visible-button?)
+                                 login-action-button-signals)
+                            login-btn-signals)
 
         ;; Possible signup signals
         signup-btn-signals  (signup-action-button-signals buttons) #_(when form-action-signup (signup-action-button-signals buttons))

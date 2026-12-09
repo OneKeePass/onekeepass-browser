@@ -17,6 +17,10 @@
 
 (def START_ASSOCIATION "START_ASSOCIATION")
 
+;; Asks whether the connected desktop app can fill 2FA codes. The answer comes back
+;; through the sendMessage response callback
+(def OTP_FILL_SUPPORT "OTP_FILL_SUPPORT")
+
 
 ;; Used as message types for the message send from background to content
 
@@ -33,6 +37,20 @@
 (def NO_MATCHING_ENTRIES "NO_MATCHING_ENTRIES")
 
 (def SELECTED_ENTRY_DETAIL "SELECTED_ENTRY_DETAIL")
+
+;; Whether the login field's entry list has anything to show, sent when no list is
+;; shown: the request was automatic, or only asked for the status. The content
+;; script shows it on the okp icon. Key :reason is one of "available", "no-db",
+;; "no-match" or "not-connected"
+(def ENTRY_LIST_STATUS "ENTRY_LIST_STATUS")
+
+;; Whether the app has anything to fill on the tab's page, sent to the toolbar popup
+;; after it opened. Key :reason is "available", "no-db" or "no-match" as in
+;; ENTRY_LIST_STATUS
+(def POPUP_DB_STATUS "POPUP_DB_STATUS")
+
+;; The current 2FA code of the entry picked from a code field's list
+(def SELECTED_ENTRY_OTP "SELECTED_ENTRY_OTP")
 
 (def CUSTOM_ICON_LOADED "CUSTOM_ICON_LOADED")
 

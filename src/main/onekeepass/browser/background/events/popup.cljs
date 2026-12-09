@@ -1,8 +1,10 @@
 (ns onekeepass.browser.background.events.popup
   (:require
    [onekeepass.browser.background.events.common :as cmn-event]
-   [onekeepass.browser.common.connection-states :refer [APP_DISCONNECTED
-                                                        NATIVE_APP_NOT_AVAILABLE]]
+   [onekeepass.browser.common.connection-states :refer [APP_CONNECTED
+                                                        APP_DISCONNECTED
+                                                        NATIVE_APP_NOT_AVAILABLE
+                                                        PROXY_TO_APP_CONNECTED]]
    [onekeepass.browser.common.message-type-names :refer [POPUP_ACTION]]
    [onekeepass.browser.common.site-matching :as site-matching]
    [re-frame.core :refer [dispatch reg-event-fx]]))
@@ -23,10 +25,22 @@
          ;; Site disable info for the popup's quick 'Disable/Enable on this site' action
          page-host (site-matching/url->host tab-url)
          matched-rule (site-matching/find-matching-site-rule
-                       page-host (get-in db [:settings :disabled-sites]))]
+                       page-host (get-in db [:settings :disabled-sites]))
+         ;; "Connected" alone does not say whether there is anything to fill. When the
+         ;; app has allowed the extension, the app is asked for this page's entry
+         ;; list status; the reply updates the already shown popup (POPUP_DB_STATUS).
+         ;; A locked database counts as not open in the app's reply
+         ask-db-status? (and association-id
+                             (seq page-host)
+                             (contains? #{PROXY_TO_APP_CONNECTED APP_CONNECTED} state))]
 
      ;; Send the current connection state to the content script of the current tab which in turn injects a suitable
-     {:fx [[:common/send-content-message-regfx {:message-data
+     {:fx [(when ask-db-status?
+             [:dispatch [:get-entry-list {:tab-id tab-id :frame-id 0
+                                          :tab-url tab-url :frame-url tab-url
+                                          :status-only true
+                                          :popup-status true}]])
+           [:common/send-content-message-regfx {:message-data
                                                 {:message-type POPUP_ACTION
                                                  ;; :message ""
                                                  :association-id association-id

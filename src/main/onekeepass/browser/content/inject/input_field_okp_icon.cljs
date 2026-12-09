@@ -6,6 +6,7 @@
    [onekeepass.browser.content.common-ui :as common-ui]
    [onekeepass.browser.content.context :refer [get-password-input
                                                get-username-input]]
+   [onekeepass.browser.content.iframe.popup-host :as popup-host]
    [onekeepass.browser.content.iframe.start :as ifs]
    [onekeepass.browser.content.events.messaging :as messaging-event]
    [onekeepass.browser.content.inject.custom-element :as ce]
@@ -16,10 +17,39 @@
 
 (def ^:private stop-icon-tracking (atom nil))
 
+;; The element in the icon's shadow root that holds the svg, while an icon shows
+(def ^:private icon-root (atom nil))
+
+;; Whether the login field's entry list has anything to show, as last reported by
+;; the background: "available", "no-db", "no-match" or "not-connected". Kept for
+;; the page, so the icon that is created again on the next focus keeps its look
+(def ^:private entry-list-status (atom "available"))
+
+(def ^:private status-tooltip-keys {"available" "inputIconTooltip"
+                                    "no-db" "inputIconTooltipNoDb"
+                                    "no-match" "inputIconTooltipNoMatch"
+                                    "not-connected" "inputIconTooltipNotConnected"})
+
+(defn- apply-entry-list-status!
+  "Greys the icon and adds a dot when there is nothing to list, and sets the
+   tooltip that tells why. A click on the icon shows the full message"
+  []
+  (when-some [class-list (some-> @icon-root (j/get :classList))]
+    (let [status @entry-list-status]
+      (j/call class-list :toggle "unavailable" (not= status "available"))
+      (j/assoc! @icon-root :title (u/lstr (get status-tooltip-keys status))))))
+
+(defn set-entry-list-status
+  "Called with the background's ENTRY_LIST_STATUS message (a map with key :reason)"
+  [{:keys [reason]}]
+  (reset! entry-list-status (if (contains? status-tooltip-keys reason) reason "available"))
+  (apply-entry-list-status!))
+
 (defn remove-input-okp-icon! []
   (when-let [stop! @stop-icon-tracking]
     (reset! stop-icon-tracking nil)
     (stop!))
+  (reset! icon-root nil)
   (ce/remove-shadowdom-host-element-by-class host-element-class))
 
 (def ^:private okp-svg-icon
@@ -191,8 +221,26 @@
                               svg:hover {
                                 filter: brightness(1.2);
                               }
+                              .unavailable svg {
+                                filter: grayscale(1);
+                                opacity: 0.55;
+                              }
+                              .unavailable::after {
+                                content: '';
+                                position: absolute;
+                                top: -1px;
+                                right: -1px;
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 50%;
+                                background: #e8a317;
+                                border: 1px solid white;
+                              }
                             </style>
                             " okp-svg-icon))
+
+          (reset! icon-root component-root)
+          (apply-entry-list-status!)
 
           ;; IMPORTANT: host-element of shadow dom should be added as child to web page's body element
           (js/document.body.appendChild host-element)
@@ -240,21 +288,34 @@
 (defn set-suppress-listeners! [v]
   (reset! suppress-listeners? v))
 
+(defn listeners-suppressed? []
+  @suppress-listeners?)
+
 (defn- handle-focused-input
-  "Shared focus handling: reveal the okp icon on the input and, when the field is
-   empty, ask the background for the matching entry list. Used both by the focus
-   event listener and proactively for a field the page auto-focused before our
-   listener was attached."
-  [input]
+  "Shared focus handling: reveal the okp icon on the input and, when 'open-list?' is
+   true and the field is empty, ask the background for the matching entry list.
+   'open-list?' is false when the page focused the field on its own: the list would
+   then cover a page the user may mean to use differently, such as signing in with
+   a passkey. The icon still shows, and a click on the field opens the list"
+  [input open-list?]
   (when-not @suppress-listeners?
     (show-input-okp-icon input)
 
     ;; Keep a flag so that we do not repeat click and focus events
     (swap! input-focus-info assoc input true)
 
-    (when (str/blank? (j/get input :value))
-      ;; Send a request to the background
-      (messaging-event/send-get-entry-list))))
+    ;; Focus can come back to the input while its entry list popup is still open:
+    ;; a modal that traps focus (react-focus-lock, e.g ally.com login drawer) pulls
+    ;; focus out of our popup iframe and back into the input as soon as the user
+    ;; presses an entry. Re-requesting here would rebuild the popup before the
+    ;; click lands, so the entry never gets selected. Keep the open popup instead.
+    (when (and (str/blank? (j/get input :value))
+               (not (popup-host/entry-list-popup-open-for? input)))
+      ;; Send a request to the background. When the page focused the field, only
+      ;; whether there is anything to list is asked, for the icon's look
+      (if open-list?
+        (messaging-event/send-get-entry-list)
+        (messaging-event/send-entry-list-status-query)))))
 
 (defn input-focus-listener
   "Triggers the background entry list loading if required"
@@ -263,12 +324,28 @@
   #_(u/okp-println "input-focus-listener: input is focused and event target is input?" (instance? js/HTMLInputElement (j/get-in evt [:target])))
 
   (j/call evt :stopPropagation)
-  (handle-focused-input (j/get-in evt [:target])))
+  ;; A focus that follows the user's click, tap or Tab key opens the list; a focus
+  ;; the page made on its own does not
+  (handle-focused-input (j/get-in evt [:target]) (common-ui/user-activated?)))
+
+(defn input-pointerdown-listener
+  "A click on a field that already has focus gets no focus event: the field the page
+   auto-focused, or one whose list was closed. Such a click opens the list. A click
+   on a field without focus is left to the focus listener, so one click asks once;
+   pointerdown runs before the focus moves, which tells the two apart"
+  [evt]
+  (let [input (j/get evt :target)]
+    (when (and (not @suppress-listeners?)
+               (identical? input (common-ui/deep-active-element))
+               (str/blank? (j/get input :value))
+               (not (popup-host/entry-list-popup-open-for? input)))
+      (messaging-event/send-get-entry-list))))
 
 (defn- reveal-icon-if-page-focused
   "If the page already moved focus into this input (HTML autofocus or a
    programmatic .focus() on load) before our focus listener was attached, the
    focus event will not fire again - so run the focus handling once, proactively.
+   Only the icon is shown here: the page moved the focus, not the user.
    Gated on document.hasFocus so a page that auto-focuses a field in a background
    tab does not pop the entry list there. The input-focus-info flag prevents
    re-triggering across repeated detection passes.
@@ -281,7 +358,7 @@
              (.hasFocus js/document)
              (identical? input (common-ui/deep-active-element))
              (not (get @input-focus-info input)))
-    (handle-focused-input input)))
+    (handle-focused-input input false)))
 (defn input-entry-listener
   "Monitors user data entry to this input and based on the value it triggers the entry list or hides the list"
   [evt]
@@ -331,6 +408,7 @@
     
     #_(listener-store/add-input-named-event-listener input "focus" input-focus-listener-ifs)
     (listener-store/add-input-named-event-listener input "focus" input-focus-listener)
+    (listener-store/add-input-named-event-listener input "pointerdown" input-pointerdown-listener)
     (listener-store/add-input-named-event-listener input "input" input-entry-listener)
 
     #_(listener-store/add-input-named-event-listener input "click" input-click-listener)
@@ -348,6 +426,7 @@
 
     #_(listener-store/add-input-named-event-listener input "focus" input-focus-listener-ifs)
     (listener-store/add-input-named-event-listener input "focus" input-focus-listener)
+    (listener-store/add-input-named-event-listener input "pointerdown" input-pointerdown-listener)
     (listener-store/add-input-named-event-listener input "input" input-entry-listener)
 
     (reveal-icon-if-page-focused input)))

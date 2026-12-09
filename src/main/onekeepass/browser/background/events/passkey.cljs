@@ -81,15 +81,22 @@
                (= (:request-id response) (:app-request-id pending)))
       pending)))
 
-(defn- passkey-summaries->matched-entries [summaries]
+(defn passkey-summaries->matched-entries
+  "Groups the app's passkey summaries by database in the shape of the password
+   list, so the same popup shows them. An entry shows its own title and icon under
+   its database's name; an app older than these fields gives only the site and the
+   database file, which are used instead"
+  [summaries]
   (mapv (fn [[db-key items]]
           {:db-key db-key
-           :db-name (last (str/split db-key #"[/\\]"))
-           :entry-summaries (mapv (fn [{:keys [entry-uuid rp-id username]}]
+           :db-name (or (some #(not-empty (:db-name %)) items)
+                        (last (str/split db-key #"[/\\]")))
+           :entry-summaries (mapv (fn [{:keys [entry-uuid rp-id username title icon-id custom-icon-uuid]}]
                                    {:uuid entry-uuid
-                                    :title rp-id
+                                    :title (if (str/blank? title) rp-id title)
                                     :secondary-title (or username "")
-                                    :icon-id 0})
+                                    :icon-id (or icon-id 0)
+                                    :custom-icon-uuid custom-icon-uuid})
                                  items)})
         (group-by :db-key summaries)))
 

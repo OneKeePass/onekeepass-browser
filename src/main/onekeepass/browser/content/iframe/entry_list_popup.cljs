@@ -3,9 +3,10 @@
   (:require
    [applied-science.js-interop :as j]
    [onekeepass.browser.common.message-type-names :refer [RESIZE_IFRAME_ENTRY_LIST]]
+   [onekeepass.browser.common.okp-theme :as okp-theme]
    [onekeepass.browser.common.mui-components
     :as m
-    :refer [mui-avatar mui-box mui-button mui-list mui-list-item mui-list-item-avatar
+    :refer [mui-avatar mui-box mui-button mui-divider mui-list mui-list-item mui-list-item-avatar
             mui-list-item-text mui-list-subheader mui-stack mui-typography]]
    [onekeepass.browser.common.utils :as u]
    [onekeepass.browser.content.iframe.events.iframe-content-messaging :as iframe-content-messaging]
@@ -69,7 +70,10 @@
       (for [{:keys [db-name db-key entry-summaries custom-icons]} non-empty-matched-entries]
         ^{:key db-name} [:li
                          [:ul {}
-                          [mui-list-subheader {:sx {:background-color "rgba(25, 118, 210, 0.08)"}}
+                          ;; The sticky header needs an opaque background, or the
+                          ;; entries scrolling under it show through its text. This
+                          ;; is the earlier light primary tint (8% of #1976d2) on white
+                          [mui-list-subheader {:sx {:background-color "rgb(237, 244, 251)"}}
                            [mui-typography {:variant "h6"} db-name]]
 
                           (for [{:keys [uuid title secondary-title icon-id custom-icon-uuid]} entry-summaries]
@@ -124,11 +128,17 @@
               [mui-stack {:sx {}}
                [mui-stack {:sx {:width "100%"}}
                 [dbs-entry-list-content]]
+               ;; A passkey list offers to go back to the browser's own passkey
+               ;; handling, below a divider so it reads apart from the entries
                (when-let [request-id @(subscribe [:iframe-passkey-request-id])]
-                 [mui-button {:on-click (fn [event]
-                                         (when (trusted-event? event)
-                                           (iframe-content-messaging/use-browser-passkey request-id)))}
-                  (u/lstr "useBrowserPasskey")])]]]))
+                 [mui-stack {:spacing 1 :sx {:pt 0.5 :pb 0.5}}
+                  [mui-divider]
+                  [mui-box {:sx {:display "flex" :justify-content "flex-end" :px 1}}
+                   [mui-button {:variant "outlined"
+                                :on-click (fn [event]
+                                            (when (trusted-event? event)
+                                              (iframe-content-messaging/use-browser-passkey request-id)))}
+                    (u/lstr "useBrowserPasskey")]]])]]]))
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -181,7 +191,7 @@
 
   ;; There is 'div' element with ID 'app' in entry_list_popup.html
   ;; Mount the mui
-  (rd/render [main-content] (.getElementById  ^js/Window js/document "app")))
+  (rd/render [okp-theme/themed [main-content]] (.getElementById  ^js/Window js/document "app")))
 
 
 

@@ -19,6 +19,7 @@
                                                          PASSKEY_DB_CHOSEN
                                                          PASSKEY_GROUP_CHOSEN
                                                          POPUP_ACTION
+                                                         POPUP_DB_STATUS
                                                          SHOW_ENTRY_LIST
                                                          SHOW_PASSKEY_CREATE_POPUP
                                                          SHOW_PASSKEY_ENTRIES
@@ -182,6 +183,16 @@
   "Called to notify the iframe that the passkey was saved successfully"
   []
   (dispatch [:content-iframe/passkey-create-success]))
+
+(defn send-popup-db-status-message [reason]
+  (dispatch [:content-iframe/popup-db-status-message reason]))
+
+;; POPUP_DB_STATUS from bg -> content -> iframe. The port queues the message until
+;; the popup iframe has loaded, so an early answer is not lost
+(reg-event-fx
+ :content-iframe/popup-db-status-message
+ (fn [_cofx [_event_id reason]]
+   {:fx [[:common/send-iframe-message-regfx {:message-type POPUP_DB_STATUS :reason reason}]]}))
 
 (reg-event-fx
  :content-iframe/popup-action-message

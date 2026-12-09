@@ -8,6 +8,7 @@
                                                         PROXY_TO_APP_NOT_CONNECTED]]
    [onekeepass.browser.common.message-type-names :refer [RESIZE_IFRAME_MAIN_POPUP
                                                          RESIZE_IFRAME_MSG_POPUP]]
+   [onekeepass.browser.common.okp-theme :as okp-theme]
    [onekeepass.browser.common.mui-components
     :as m
     :refer [mui-box mui-button mui-stack mui-typography]]
@@ -127,16 +128,32 @@
    [mui-typography {:variant "body1" :color color :sx {}}
     msg]])
 
+;; "Connected" alone does not say whether there is anything to fill. The app's answer
+;; comes shortly after the popup opened; nothing is shown until then, or when
+;; entries match
+(defn- db-status-line []
+  (let [status @(iframe-content-messaging/popup-db-status)]
+    (case status
+      "no-db"
+      [mui-typography {:variant "body2" :sx {:mt 1 :mx 2 :color "#b26a00"}}
+       (u/lstr "popupNoDbAvailable")]
+
+      "no-match"
+      [mui-typography {:variant "body2" :color "text.secondary" :sx {:mt 1 :mx 2}}
+       (u/lstr "popupNoMatchingEntry")]
+
+      nil)))
+
 (defn- connected-info []
   (let [site-disabled? (:site-disabled @(iframe-content-messaging/site-disable-info))]
     [mui-stack {:sx {:text-align "center" :align-items "center"}}
      [mui-typography {:variant "body1" :color "primary.main" :sx {}}
       (u/lstr "connectedToApp")]
+     [db-status-line]
      (when-not site-disabled?
        [mui-button {:sx {:mt 2}
                     :size "small"
                     :variant "contained"
-                    :color "secondary"
                     :on-click (fn [e]
                                 (j/call e :preventDefault)
                                 (iframe-content-messaging/send-bg-redetect-fields)
@@ -392,14 +409,14 @@
         ;; setup the size observer when the app mounts
         (init-auto-resize RESIZE_IFRAME_MAIN_POPUP)
         ;; App UI is mounted 
-        (rd/render [popup-main-content] main-popup-mount))
+        (rd/render [okp-theme/themed [popup-main-content]] main-popup-mount))
 
       msg-popup-mount
       (do
         ;; setup the size observer when the app mounts
         (init-auto-resize RESIZE_IFRAME_MSG_POPUP)
         ;; App UI is mounted 
-        (rd/render [msg-popup/msg-box-main-content] msg-popup-mount))
+        (rd/render [okp-theme/themed [msg-popup/msg-box-main-content]] msg-popup-mount))
 
       :else
       (u/okp-console-log "Error: Valid mount point element is not found")))

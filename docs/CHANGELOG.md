@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [1.5.0] - - 2026-12-09
+
+Some changes below need the matching OneKeePass desktop release (0.28.0 or later). They are marked *(desktop 0.28.0+)*.
+
+### Added
+
+- **TOTP code fill.** On a two-step login page, OneKeePass detects the one-time-code field and offers your entries that have a TOTP set up, with the one you just used to sign in listed first. Pick one and the current code is filled in. Only the current code is sent to the browser, never the TOTP secret, and a code is never filled together with the username and password. *(desktop 0.28.0+)*
+- **Use your browser's own passkeys too.** When OneKeePass has no matching passkey, is not connected, or has no database open, the request now goes to the browser's normal passkey dialog. A **Use browser passkey** button in the OneKeePass passkey popup lets you switch to it yourself. Passkey requests from embedded frames and from autofill-style (conditional) sign-in also go to the browser. Contributed by Rovart ([#5](https://github.com/OneKeePass/onekeepass-browser/pull/5)).
+- **Login field icon shows status.** The OneKeePass icon in a login field is greyed out, with a small amber dot, when there is nothing to fill: the app is not connected, no database is open, or no entry matches the site. Hover over the icon to see why, and click it for details or to connect.
+- **More information in the toolbar popup.** The popup now tells you when no database is open (or all open ones are locked) and when no entry matches the current site.
+
+### Changed
+
+- **Entry list opens when you click the field.** The list of matching logins no longer pops up when a page puts the cursor in a login field on its own. Click the field, or the OneKeePass icon, to open it. "No database open" and "no matching entry" messages also appear only when you click the icon.
+- **Passkey list opens from the site's passkey button.** The OneKeePass passkey list now appears when you click the site's own passkey sign-in button.
+- **Exact site address is preferred.** When an entry is saved for the exact site address (for example `login.example.com`), entries saved for other parts of the same domain are no longer offered on that page. `www.example.com` and `example.com` count as the same site. Choose between this and the previous whole-domain matching in the desktop app under **Settings → Browser Integration**. If an entry you expect is missing, add the site's address to that entry's **Additional URLs**. *(desktop 0.28.0+)*
+- **Embedded logins match on their own address.** When a login form is embedded in another site's page (in an iframe), entries are now matched against the embedded form's address instead of the address of the page around it. If an entry no longer shows up for such a page, add the embedded form's address to the entry's **Additional URLs**. Contributed by Rovart ([#3](https://github.com/OneKeePass/onekeepass-browser/pull/3)).
+- **Passkey-only entries are left out of the password list.** Entries that hold a passkey but no password are no longer offered for filling a username and password. *(desktop 0.28.0+)*
+- **Saving a new passkey pre-selects the database** that is currently active in the desktop app.
+- Refreshed look for buttons and for the passkey sign-in and registration popups.
+
+### Fixed
+
+- Better login-field detection and filling on more sites, including:
+  - Sites that show the password field only after you enter the user name or customer ID.
+  - Sites that disguise the password field as a plain text field until it is focused.
+  - Sites that build each login field as its own web component (Shadow DOM), such as State Farm.
+  - Sites that showed a "please enter your username" error even after the field was filled, such as Chase.
+  - Login pages where the list closed or reopened before a click could select an entry, such as Ally.
+  - Login detection on SBI and Reddit.
+- The OneKeePass icon is removed when a login field disappears or is hidden, and it stays in place when the page moves or resizes the field (for example floating-label fields). Icon removal contributed by Rovart ([#4](https://github.com/OneKeePass/onekeepass-browser/pull/4)).
+
+### Security
+
+- **Fills are bound to the frame that asked.** A selected entry can only be filled into the same tab, frame and page it was requested from, and each selection can be used only once. Contributed by Rovart ([#3](https://github.com/OneKeePass/onekeepass-browser/pull/3)).
+
 ## [1.4.0] - 2026-06-15
 
 ### Added
@@ -76,6 +112,7 @@ Initial public release.
 - Localized message texts.
 - Chrome and Firefox builds.
 
+[1.5.0]: https://github.com/jeyasankar/onekeepass-browser-cljs/releases/tag/v1.5.0
 [1.4.0]: https://github.com/jeyasankar/onekeepass-browser-cljs/releases/tag/v1.4.0
 [1.3.0]: https://github.com/jeyasankar/onekeepass-browser-cljs/releases/tag/v1.3.0
 [1.2.0]: https://github.com/jeyasankar/onekeepass-browser-cljs/releases/tag/v1.2.0

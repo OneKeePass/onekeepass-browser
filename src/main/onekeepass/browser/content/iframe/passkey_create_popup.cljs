@@ -10,6 +10,7 @@
    [applied-science.js-interop :as j]
    [onekeepass.browser.common.utils :as u]
    [onekeepass.browser.common.message-type-names :refer [RESIZE_IFRAME_PASSKEY_CREATE]]
+   [onekeepass.browser.common.okp-theme :as okp-theme]
    [onekeepass.browser.common.mui-components
     :refer [mui-box mui-button mui-divider mui-list mui-list-item-button
             mui-list-item-text mui-stack mui-typography]]
@@ -35,12 +36,53 @@
   {:border-radius 1 :mb 0.5
    "&.Mui-selected" {:bgcolor "rgba(25,118,210,0.12)"}})
 
+;; A list gets its own bordered, scrolling box so it stands apart from the
+;; headings above it and the buttons below it
+(def ^:private list-box-sx
+  {:width "100%" :bgcolor "background.paper"
+   ;; Width, style and color are set apart: with the "1px solid" shorthand the
+   ;; border took the text color instead of the theme's divider color
+   :border-width "1px" :border-style "solid" :border-color "divider" :border-radius 1
+   :px 0.5 :py 0.5 :max-height 180 :overflow-y "auto"})
+
+(defn- step-title [title]
+  [mui-stack {:sx {:text-align "center" :align-items "center"}}
+   [mui-typography {:variant "subtitle1" :sx {:font-weight "bold"}} title]])
+
+(defn- section-label [label]
+  [mui-typography {:variant "body2" :sx {:font-weight "bold"}} label])
+
 (defn- cancel-button []
-  [mui-button {:variant "outlined" :size "small" :color "inherit"
+  [mui-button {:variant "outlined" :color "inherit"
                :on-click (fn []
                            (reset! prev-step @current-step)
                            (reset! current-step :confirm-cancel))}
-   "Cancel"])
+   (u/lstr "cancel")])
+
+(defn- use-browser-passkey-button [request-id]
+  [mui-button {:variant "outlined"
+               :on-click (fn [event]
+                           (when (j/get-in event [:nativeEvent :isTrusted])
+                             (iframe-content-messaging/use-browser-passkey request-id)))}
+   (u/lstr "useBrowserPasskey")])
+
+(defn- action-row
+  "The step's buttons below a divider: 'Use browser passkey' on the left when
+   'request-id' is given (the first step only), the step's own buttons on the right"
+  [request-id & buttons]
+  [mui-stack {:spacing 1}
+   [mui-divider]
+   [mui-box {:sx {:display "flex" :flex-wrap "wrap" :align-items "center" :gap 1}}
+    (when request-id
+      [use-browser-passkey-button request-id])
+    [mui-box {:sx {:flex-grow 1}}]
+    (into [:<>] buttons)]])
+
+;; The first row of a group or entry list: picks a new one to be created
+(defn- new-item-row [label selected? on-click]
+  [mui-list-item-button {:selected selected? :on-click on-click :sx item-sx}
+   [mui-list-item-text {:primary label
+                        :primaryTypographyProps {:color "primary"}}]])
 
 (defn- text-input [placeholder value-atom]
   [:input {:type        "text"
@@ -50,24 +92,27 @@
            :auto-focus  true
            :style       {:width "100%" :box-sizing "border-box"
                          :padding "6px 8px" :font-size "14px"
-                         :border "1px solid #ccc" :border-radius "4px"
-                         :margin-top "4px"}}])
+                         :border "1px solid #ccc" :border-radius "4px"}}])
 
 ;; ── Step 1: DB picker ─────────────────────────────────────────────────────────
 
-(defn- step-db-pick [{:keys [databases rp-name]}]
+(defn- step-db-pick [{:keys [databases rp-name request-id]}]
   (let [dbs (or databases [])]
-    (when (and (= 1 (count dbs)) (nil? @selected-db-key))
-      (reset! selected-db-key (:db-key (first dbs))))
+    ;; Pre-select a database the first time this step renders: the one active
+    ;; (focused) in the OneKeePass desktop app if reported, otherwise the only
+    ;; open db. The user can still pick any other open db from the list.
+    (when (nil? @selected-db-key)
+      (when-let [k (or (some #(when (:active %) (:db-key %)) dbs)
+                       (when (= 1 (count dbs)) (:db-key (first dbs))))]
+        (reset! selected-db-key k)))
     [mui-stack {:spacing 1}
-     [mui-stack {:sx {:text-align "center" :align-items "center"}}
-      [mui-typography {:variant "subtitle1" :sx {:font-weight "bold"}} "Save Passkey"]]
-
+     [step-title (u/lstr "passkeySave")]
      (when rp-name
-       [mui-typography {:variant "body2" :color "text.secondary"} (str "Site: " rp-name)])
+       [mui-typography {:variant "body2" :color "text.secondary" :sx {:text-align "center"}}
+        (u/lstr "passkeySite" [rp-name])])
      [mui-divider]
-     [mui-typography {:variant "subtitle1" :sx {:font-weight "bold"}} "Select database:"]
-     [mui-list {:dense true :sx {:width "100%" :bgcolor "background.paper"}}
+     [section-label (u/lstr "passkeySelectDatabase")]
+     [mui-list {:dense true :sx list-box-sx}
       (doall
        (for [{:keys [db-key db-name]} dbs]
          ^{:key db-key}
@@ -76,39 +121,25 @@
            :on-click #(reset! selected-db-key db-key)
            :sx       item-sx}
           [mui-list-item-text {:primary db-name}]]))]
-     [mui-stack {:direction "row" :spacing 1 :justify-content "flex-end" :sx {:mt 1}}
+     [action-row request-id
       [cancel-button]
-      [mui-button {:variant "contained" :size "small"
+      [mui-button {:variant "contained"
                    :disabled (nil? @selected-db-key)
                    :on-click #(iframe-content-messaging/send-passkey-db-chosen @selected-db-key)}
-       "Next"]]]))
+       (u/lstr "next")]]]))
 
 ;; ── Step 2: Group picker ──────────────────────────────────────────────────────
 
 (defn- step-group-pick [groups]
   [mui-stack {:spacing 1}
-   [mui-stack {:sx {:text-align "center" :align-items "center"}} [mui-typography {:variant "subtitle1" :sx {:font-weight "bold"}} "Choose Group"]]
+   [step-title (u/lstr "passkeyChooseGroup")]
    [mui-divider]
-   [mui-stack  [mui-typography
-                {:variant "body1" :sx {:font-weight "bold"}}
-                #_{:variant "body2" :color "text.secondary"}
-                "Select or create a group:"]]
-
-   ;; "+ New Group" block at the top, outside the list
-   [mui-box {:sx       {:border        (if @new-group? "1px solid #1976d2" "1px solid #e0e0e0")
-                        :border-radius 1
-                        :padding       "6px 12px"
-                        :cursor        "pointer"
-                        :bgcolor       (if @new-group? "rgba(25,118,210,0.08)" "transparent")}
-             :on-click (fn []
-                         (reset! new-group? true)
-                         (reset! selected-group-uuid nil))}
-    [mui-typography {:variant "body2" :color "primary"} "+ New group…"]]
-   (when @new-group?
-     [text-input "Group name" new-group-name])
-   [mui-divider]
-   [mui-list {:dense true :sx {:width "100%" :bgcolor "background.paper"
-                               :max-height 160 :overflow-y "auto"}}
+   [section-label (u/lstr "passkeySelectOrCreateGroup")]
+   [mui-list {:dense true :sx list-box-sx}
+    [new-item-row (u/lstr "passkeyNewGroup") @new-group?
+     (fn []
+       (reset! new-group? true)
+       (reset! selected-group-uuid nil))]
     (doall
      (for [{:keys [group-uuid name]} (or groups [])]
        ^{:key group-uuid}
@@ -119,9 +150,11 @@
                      (reset! selected-group-uuid group-uuid))
          :sx       item-sx}
         [mui-list-item-text {:primary name}]]))]
-   [mui-stack {:direction "row" :spacing 1 :justify-content "flex-end" :sx {:mt 1}}
+   (when @new-group?
+     [text-input (u/lstr "passkeyGroupName") new-group-name])
+   [action-row nil
     [cancel-button]
-    [mui-button {:variant  "contained" :size "small"
+    [mui-button {:variant  "contained"
                  :disabled (and (nil? @selected-group-uuid)
                                 (not @new-group?))
                  :on-click (fn []
@@ -130,7 +163,7 @@
                                 nil (if (seq @new-group-name) @new-group-name "Passkeys"))
                                (iframe-content-messaging/send-passkey-group-chosen
                                 @selected-group-uuid nil)))}
-     "Next"]]])
+     (u/lstr "next")]]])
 
 ;; ── Step 3: Entry picker ──────────────────────────────────────────────────────
 
@@ -140,27 +173,14 @@
     (when (and (empty? entry-list) (not @new-entry?) (nil? @selected-entry-uuid))
       (reset! new-entry? true))
     [mui-stack {:spacing 1}
-     [mui-stack {:sx {:text-align "center" :align-items "center"}}
-      [mui-typography {:variant "subtitle1" :sx {:font-weight "bold"}} "Choose Entry"]]
+     [step-title (u/lstr "passkeyChooseEntry")]
      [mui-divider]
-     [mui-stack  [mui-typography
-                  {:variant "body1" :sx {:font-weight "bold"}}
-                  "Select or create an entry:"]]
-     #_[mui-typography {:variant "body2" :color "text.secondary"} "Select or create an entry:"]
-     ;; "+ New Entry" block at the top, outside the list
-     [mui-box {:sx       {:border        (if @new-entry? "1px solid #1976d2" "1px solid #e0e0e0")
-                          :border-radius 1
-                          :padding       "6px 12px"
-                          :cursor        "pointer"
-                          :bgcolor       (if @new-entry? "rgba(25,118,210,0.08)" "transparent")}
-               :on-click (fn []
-                           (reset! new-entry? true)
-                           (reset! selected-entry-uuid nil))}
-      [mui-typography {:variant "body2" :color "primary"} "+ New entry…"]]
-     (when @new-entry?
-       [text-input "Entry name" new-entry-name])
-     [mui-list {:dense true :sx {:width "100%" :bgcolor "background.paper"
-                                 :max-height 160 :overflow-y "auto"}}
+     [section-label (u/lstr "passkeySelectOrCreateEntry")]
+     [mui-list {:dense true :sx list-box-sx}
+      [new-item-row (u/lstr "passkeyNewEntry") @new-entry?
+       (fn []
+         (reset! new-entry? true)
+         (reset! selected-entry-uuid nil))]
       (doall
        (for [{:keys [entry-uuid title]} entry-list]
          ^{:key entry-uuid}
@@ -171,9 +191,11 @@
                        (reset! selected-entry-uuid entry-uuid))
            :sx       item-sx}
           [mui-list-item-text {:primary title}]]))]
-     [mui-stack {:direction "row" :spacing 1 :justify-content "flex-end" :sx {:mt 1}}
+     (when @new-entry?
+       [text-input (u/lstr "passkeyEntryName") new-entry-name])
+     [action-row nil
       [cancel-button]
-      [mui-button {:variant  "contained" :size "small"
+      [mui-button {:variant  "contained"
                    :disabled (and (nil? @selected-entry-uuid) (not @new-entry?))
                    :on-click (fn []
                                (reset! current-step :saving)
@@ -189,33 +211,33 @@
                                                         (if (seq @new-entry-name)
                                                           @new-entry-name
                                                           (or rp-name "Passkey")))}))}
-       "Save Passkey"]]]))
+       (u/lstr "passkeySave")]]]))
 
 ;; ── Step 4: Confirm cancel ────────────────────────────────────────────────────
 
 (defn- step-confirm-cancel []
   [mui-stack {:spacing 2 :align-items "center" :sx {:py 2}}
-   [mui-typography {:variant "body1" :sx {:font-weight "bold"}} "Cancel passkey creation?"]
+   [mui-typography {:variant "body1" :sx {:font-weight "bold"}} (u/lstr "passkeyCancelCreation")]
    [mui-stack {:direction "row" :spacing 1 :justify-content "center" :sx {:flex-wrap "wrap"}}
-    [mui-button {:variant "outlined" :size "small"
+    [mui-button {:variant "outlined"
                  :on-click #(reset! current-step @prev-step)}
-     "Go Back"]
-    [mui-button {:variant "contained" :size "small" :color "error"
+     (u/lstr "goBack")]
+    [mui-button {:variant "contained" :color "error"
                  :on-click #(iframe-content-messaging/send-passkey-create-cancelled)}
-     "Cancel"]]])
+     (u/lstr "cancel")]]])
 
 ;; ── Step 5: Saving ────────────────────────────────────────────────────────────
 
 (defn- step-saving []
   [mui-stack {:spacing 2 :align-items "center" :sx {:py 4}}
-   [mui-typography {:variant "body1" :color "text.secondary"} "Saving passkey…"]])
+   [mui-typography {:variant "body1" :color "text.secondary"} (u/lstr "passkeySaving")]])
 
 ;; ── Step 5: Success ───────────────────────────────────────────────────────────
 
 (defn- step-success []
   [mui-stack {:spacing 1 :align-items "center" :sx {:py 4}}
    [mui-typography {:variant "h5" :color "success.main"} "✓"]
-   [mui-typography {:variant "body1"} "Passkey saved!"]])
+   [mui-typography {:variant "body1"} (u/lstr "passkeySaved")]])
 
 ;; ── main content ──────────────────────────────────────────────────────────────
 
@@ -242,17 +264,14 @@
                    :margin "5px"
                    :padding "8px 10px 8px 10px"}}
      (case @current-step
-       :db-pick        [step-db-pick {:databases databases :rp-name rp-name}]
+       :db-pick        [step-db-pick {:databases databases :rp-name rp-name :request-id request-id}]
+       ;; 'Use browser passkey' is offered only before the user starts choosing
+       ;; where to save the passkey
        :group-pick     [step-group-pick groups]
        :entry-pick     [step-entry-pick entries rp-name]
        :confirm-cancel [step-confirm-cancel]
        :saving         [step-saving]
-       :success        [step-success])
-     (when (and request-id (not (#{:saving :success} @current-step)))
-       [mui-button {:on-click (fn [event]
-                                (when (j/get-in event [:nativeEvent :isTrusted])
-                                  (iframe-content-messaging/use-browser-passkey request-id)))}
-        (u/lstr "useBrowserPasskey")])]))
+       :success        [step-success])]))
 
 
 ;; ── auto-resize ───────────────────────────────────────────────────────────────
@@ -277,4 +296,4 @@
 (defn init []
   (iframe-content-messaging/init-content-connection)
   (init-auto-resize)
-  (rd/render [main-content] (.getElementById ^js/Window js/document "app")))
+  (rd/render [okp-theme/themed [main-content]] (.getElementById ^js/Window js/document "app")))

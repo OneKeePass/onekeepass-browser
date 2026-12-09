@@ -17,7 +17,8 @@
         input (new input-class)
         host #js {:isConnected true}
         root #js {:style #js {} :setAttribute (fn [_ _]) :addEventListener (fn [_ _])}
-        window #js {:addEventListener (fn [name handler & _] (swap! listeners assoc name handler))
+        window #js {:requestAnimationFrame (fn [f] (f))
+                    :addEventListener (fn [name handler & _] (swap! listeners assoc name handler))
                     :removeEventListener (fn [name handler & _]
                                            (when (identical? handler (get @listeners name))
                                              (swap! listeners dissoc name)))}
@@ -104,7 +105,7 @@
       (icon/show-input-okp-icon input)
       ((:callback (first @observers)) #js [] nil)
       (is (some? @mounted) "An error or other DOM update must not suppress a still-visible login")
-      (is (= 2 (count @listeners)))
+      (is (= 4 (count @listeners)) "resize, scroll, transitionend and animationend")
       (is (false? @(:disconnected? (first @observers)))))))
 
 (deftest replacing-an-icon-releases-its-old-observer-and-position-listeners
@@ -114,12 +115,34 @@
       (let [old-observer (first @observers)]
         (icon/show-input-okp-icon input)
         (is @(:disconnected? old-observer))
-        (is (= 2 (count @listeners)) "Only the current icon's listeners remain")
+        (is (= 4 (count @listeners)) "Only the current icon's listeners remain")
         (set! (.-isConnected input) false)
         ((:callback old-observer) #js [] nil)
         (is (some? @mounted) "A retired callback cannot remove a replacement icon")
         ((:callback (second @observers)) #js [] nil)
         (is (nil? @mounted))))))
+
+(deftest layout-changes-place-the-icon-again
+  (with-page
+    (fn [{:keys [input observers listeners]}]
+      (let [rect (atom #js {:left 10 :top 20 :width 240 :height 32})
+            placed-tops (atom [])]
+        (set! (.-getBoundingClientRect input) (fn [] @rect))
+        (with-redefs [element/create-input-icon-shadow-dom
+                      (fn [_ _] {:host-element #js {:isConnected true}
+                                 :component-root #js {:style (js/Proxy. #js {}
+                                                                        #js {:set (fn [_ k v]
+                                                                                    (when (= k "top") (swap! placed-tops conj v))
+                                                                                    true)})
+                                                      :setAttribute (fn [_ _])
+                                                      :addEventListener (fn [_ _])}})]
+          (icon/show-input-okp-icon input)
+          (reset! rect #js {:left 10 :top 60 :width 240 :height 32})
+          ((:callback (first @observers)) #js [] nil)
+          (is (= "64px" (last @placed-tops)) "A dom change moves the icon with its field")
+          (reset! rect #js {:left 10 :top 100 :width 240 :height 32})
+          ((get @listeners "transitionend") #js {})
+          (is (= "104px" (last @placed-tops)) "The end of a css transition moves it too"))))))
 
 (deftest nested-shadow-roots-are-observed-along-with-the-document
   (with-page

@@ -4,6 +4,27 @@
    [clojure.string :as str]
    [onekeepass.browser.common.utils :as u]))
 
+;; Web-component pages can add a login field inside a custom element that brings
+;; no div or form with it (e.g auth.proofing.statefarm.com inserts the password
+;; step as <sf-row><sf-col><sf-textfield>, with the <input> in sf-textfield's
+;; shadow root). The component renders its shadow content after it is attached,
+;; so the pass is run a little later, and once for any number of custom elements
+;; added meanwhile.
+(def ^:private custom-element-pass-delay-ms 150)
+
+(defonce ^:private custom-element-pass-pending (atom false))
+
+(defn- custom-element-tag? [tag]
+  (and (str/includes? tag "-")
+       (not (str/starts-with? tag "okp-"))))
+
+(defn- schedule-custom-element-pass [callback-on-observe node]
+  (when (compare-and-set! custom-element-pass-pending false true)
+    (js/setTimeout (fn []
+                     (reset! custom-element-pass-pending false)
+                     (callback-on-observe {:node node}))
+                   custom-element-pass-delay-ms)))
+
 (defn- dom-mutation-tracking-callback [callback-on-observe mutation-list, _observer]
   ;; mutation-list is an array of MutationRecord
   (doseq [mutation (vec mutation-list)]
@@ -32,7 +53,8 @@
                   (callback-on-observe {:node node})))
 
               ;; else
-              nil)
+              (when (custom-element-tag? tag)
+                (schedule-custom-element-pass callback-on-observe node)))
 
             ;; If we use okp custom elements to host shadow dom instead of div, we can use this
             ;; Only these two elements are considered

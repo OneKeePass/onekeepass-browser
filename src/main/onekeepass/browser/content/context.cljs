@@ -33,5 +33,19 @@
   ;; identified-page-info is nil till stored
   (not (boolean (@page-data :identified-page-info))))
 
+
+;; The 2FA code field found on the page: one input, or the boxes of a code split
+;; into one box per digit, in order
+(def ^:private code-target (atom []))
+
+(defn store-code-inputs [inputs]
+  (reset! code-target (vec inputs)))
+
+(defn code-inputs []
+  @code-target)
+
+(defn code-input? [input]
+  (boolean (and input (some #(identical? % input) @code-target))))
+
 (defn is-already-found? [other-page-info]
   (= other-page-info (@page-data :identified-page-info)))

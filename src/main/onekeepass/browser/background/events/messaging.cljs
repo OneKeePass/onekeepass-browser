@@ -2,6 +2,7 @@
   (:require
    [applied-science.js-interop :as j]
    [clojure.string :as str]
+   [onekeepass.browser.common.app-version :as app-version]
    [onekeepass.browser.common.frame-security :as frame-security]
    [onekeepass.browser.background.crypto :as cryto]
    [onekeepass.browser.background.events.common :as bg-cmn-event :refer [ASSOCIATE
@@ -29,6 +30,7 @@
    [onekeepass.browser.common.message-type-names :refer [CONTENT_LOGIN_FIELDS_IDENTIFIED
                                                          CONTENT_SCRIPT_LOADING
                                                          CUSTOM_ICON_LOADED
+                                                         ENTRY_LIST_STATUS
                                                          ENTRY_SELECTED
                                                          GET_CUSTOM_ICON
                                                          GET_ENTRY_LIST
@@ -36,6 +38,7 @@
                                                          OKP_PASSKEY_ABORT
                                                          OKP_PASSKEY_CREATE
                                                          OKP_PASSKEY_GET
+                                                         OTP_FILL_SUPPORT
                                                          PASSKEY_CREATE_CANCELLED
                                                          PASSKEY_CREATE_CONFIRMED
                                                          PASSKEY_USE_BROWSER
@@ -135,6 +138,7 @@
        {:db (-> db
                 (assoc :app-port nil)
                 (assoc :association-id nil)
+                (dissoc :app-version)
                 (assoc-in [:app-connection :state] APP_DISCONNECTED))
         :fx [[:reset-recv-seq-regfx nil]
              [:connection-badge-regfx false]
@@ -179,15 +183,36 @@
                 (assoc :app-port nil)
                 (assoc :association-id nil)
                 (assoc-in [:app-connection :state] NATIVE_APP_NOT_AVAILABLE))})))
-
 (defn- form-url-to-match
   "Match the HTTP(S) origin of the frame containing the login fields."
   [frame-url]
   (frame-security/web-origin frame-url))
 
+#_(defn- form-url-to-match
+    "Builds the url used by the app to match entries from the browser tab url.
+   Returns the origin only (scheme + host + optional non-default port), dropping
+   the path, query string and fragment. Falls back to the raw tab-url when it
+   cannot be parsed (e.g a non standard scheme or a blank url).
+
+   The core matcher (autofill/url_matched) now compares scheme + host only and
+   ignores the path (Phase 1 url-matching relaxation). Sending the origin is the
+   intentional steady-state choice: an entry whose stored URL is the bare domain
+   matches, and login flows on a different host/path (e.g OAuth redirect urls
+   like signin.costco.com/<transient-path>) become matchable by adding the stable
+   login origin to the entry's 'Additional URLs'. There is no benefit to sending
+   the path back (the scheme + host + path version is kept commented below) unless
+   core later adds path-based ranking as a soft tiebreaker — Phase 1 deliberately
+   did not, so results are unranked and origin-only is equivalent."
+    [tab-url]
+    (try
+      (.-origin (js/URL. tab-url))
+      (catch :default _e
+        tab-url)))
+
 ;; Previous implementation: scheme + hostname + optional non-default port + path
-;; (query and fragment dropped). Kept for when core's url_matched is relaxed so
-;; the path can be sent again as a soft/specific signal.
+;; (query and fragment dropped). Core's url_matched now ignores the path, so this
+;; is no longer needed for matching. Kept only in case core later adds path-based
+;; ranking, where the path could be sent again as a soft/specific signal.
 #_(defn- form-url-to-match
     [tab-url]
     (try
@@ -201,23 +226,37 @@
       (catch :default _e
         tab-url)))
 
+(defn- otp-fill-supported-by-app? [db]
+  (app-version/otp-fill-supported? (get db :app-version)))
+
 (reg-event-fx
  :get-entry-list
- (fn [{:keys [db]} [_event-id {:keys [tab-id frame-id tab-url frame-url document-id user-initiated] :as _sender-info}]]
+ (fn [{:keys [db]} [_event-id {:keys [tab-id frame-id tab-url frame-url document-id user-initiated list-kind status-only popup-status] :as _sender-info}]]
    #_(u/okp-println "get-entry-list form-url " form-url " tab-id " tab-id " frame-id " frame-id)
    (let [request-id (bg-cmn-event/generate-request-id)
          association-id (get db :association-id)
-         app-port (get-app-port db)]
+         app-port (get-app-port db)
+         otp-list? (= list-kind :otp)]
      (cond
        (nil? (form-url-to-match frame-url))
+       {}
+
+       ;; An app that does not know the code list would answer with the password
+       ;; list, so a code field asks only an app known to support it
+       (and otp-list? association-id (not (otp-fill-supported-by-app? db)))
        {}
 
        ;; App not connected and this was an automatic (focus/typing) request — stay silent.
        ;; The login field icon remains as the cue; the user can click it to bring up the
        ;; connect dialog on demand, instead of being prompted on every login field.
        ;; User-initiated requests (icon click) fall through and prompt to connect as before.
+       ;; A login field's icon still shows that the app is not connected
        (and (nil? app-port) (not user-initiated))
-       {}
+       (if (and (not otp-list?) tab-id (some? frame-id))
+         {:fx [[:common/send-content-message-regfx {:tab-id tab-id :frame-id frame-id
+                                                    :message-data {:message-type ENTRY_LIST_STATUS
+                                                                   :reason "not-connected"}}]]}
+         {})
 
        (nil? association-id)
        {:fx [[:dispatch [:send-assoc-message]]]}
@@ -228,28 +267,60 @@
        ;; will be typed into) are kept so the entry-list popup can show the
        ;; fill-target origin (#6). They are equal for top-frame logins and differ
        ;; for cross-origin sub-frame logins.
+       ;; list-kind and user-initiated are kept with the request so the reply goes
+       ;; to a code field as a code list, and a code list with no match stays
+       ;; silent unless the user asked for it
        {:db (-> db (assoc-in [:reques-ids request-id] {:tab-id tab-id :frame-id frame-id
                                                        :tab-url tab-url :frame-url frame-url
-                                                       :document-id document-id}))
-        :fx [[:dispatch [:send-app-request {:action ENABLED_DATABASE_MATCHED_ENTRY_LIST
-                                            :request-id request-id
-                                            :form-url (form-url-to-match frame-url)} true]]]}))))
+                                                       :document-id document-id
+                                                       :list-kind (if otp-list? :otp :login)
+                                                       :user-initiated (boolean user-initiated)
+                                                       :status-only (and (not otp-list?) (boolean status-only))
+                                                       ;; The reply goes to the toolbar popup, not to a field
+                                                       :popup-status (boolean popup-status)}))
+        :fx [[:dispatch [:send-app-request (cond-> {:action ENABLED_DATABASE_MATCHED_ENTRY_LIST
+                                                    :request-id request-id
+                                                    :form-url (form-url-to-match frame-url)}
+                                             otp-list? (assoc :list-kind "otp")) true]]]}))))
 
 (reg-event-fx
  :load-selected-entry-detail
  (fn [{:keys [db]} [_event-id {:keys [tab-id] :as sender-info}
-                   {:keys [db-key entry-uuid] :as entry-info}]]
+                    {:keys [db-key entry-uuid] :as entry-info}]]
    (if-let [target (frame-security/selected-target
                     (get-in db [:tabs tab-id :autofill-selection]) sender-info entry-info)]
-     (let [request-id (bg-cmn-event/generate-request-id)]
+     (let [request-id (bg-cmn-event/generate-request-id)
+           otp-fill? (= (:list-kind target) :otp)]
+       ;; The entry is kept with the request so a login fill can be remembered for
+       ;; this tab once its reply arrives
        {:db (-> db
                 (update-in [:tabs tab-id] dissoc :autofill-selection)
-                (assoc-in [:reques-ids request-id] target))
-        :fx [[:dispatch [:send-app-request {:action SELECTED_ENTRY
-                                           :request-id request-id
-                                           :db-key db-key
-                                           :entry-uuid entry-uuid} true]]]})
+                (assoc-in [:reques-ids request-id] (assoc target :db-key db-key :entry-uuid entry-uuid)))
+        :fx [[:dispatch [:send-app-request (cond-> {:action SELECTED_ENTRY
+                                                    :request-id request-id
+                                                    :db-key db-key
+                                                    :entry-uuid entry-uuid}
+                                             otp-fill? (assoc :fill-kind "otp")) true]]]})
      {})))
+
+;; Answers a content script that found a 2FA code field. true only when the
+;; associated app is known to fill codes. When the app is connected but not yet
+;; associated the answer is false for now and association is started, so asking
+;; again on the field's focus gets the real answer
+(reg-event-fx
+ :otp-fill-support
+ (fn [{:keys [db]} [_event-id send-response]]
+   (let [supported? (and (some? (get db :association-id)) (otp-fill-supported-by-app? db))
+         start-association? (and (not supported?)
+                                 (nil? (get db :association-id))
+                                 (= (get-in db [:app-connection :state]) PROXY_TO_APP_CONNECTED))]
+     {:fx (cond-> [[:otp-fill-support-response-regfx [send-response supported?]]]
+            start-association? (conj [:dispatch [:send-assoc-message]]))})))
+
+(reg-fx
+ :otp-fill-support-response-regfx
+ (fn [[send-response supported?]]
+   (send-response #js {:supported (boolean supported?)})))
 
 (reg-event-fx
  :get-custom-icon
@@ -373,7 +444,7 @@
    (let [next-msg {:action INIT_SESSION_KEY
                    :association-id  association-id
                    :client-session-pub-key (cryto/encoded-client-public-key)}]
-     {:db (assoc db :association-id association-id)
+     {:db (assoc db :association-id association-id :app-version app-version)
       ;; Next we send the init session key message to the app as user has allowed the association
       :fx [[:post-message-regfx [(get-app-port db) next-msg]]]})))
 
@@ -730,7 +801,16 @@
          ;; Background gets this message from content script to get the all entries of all opened databases
          ;; that match the tab url from the main app
          GET_ENTRY_LIST
-         (dispatch [:get-entry-list (assoc sender-info :user-initiated (boolean (:user-initiated message-data)))])
+         (dispatch [:get-entry-list (assoc sender-info
+                                           :user-initiated (boolean (:user-initiated message-data))
+                                           :list-kind (if (= "otp" (:list-kind message-data)) :otp :login)
+                                           :status-only (boolean (:status-only message-data)))])
+
+         ;; The response is sent from the event handler, so the channel stays open
+         OTP_FILL_SUPPORT
+         (do
+           (dispatch [:otp-fill-support send-response])
+           true)
 
          GET_CUSTOM_ICON
          (dispatch [:get-custom-icon sender-info (select-keys message-data [:db-key :custom-icon-uuid])])

@@ -27,7 +27,7 @@
                               (:tab-url selection)
                               (:frame-url selection))))
              (contains? (:entry-ids selection) [db-key entry-uuid]))
-    (select-keys selection [:tab-id :frame-id :frame-url :document-id])))
+    (select-keys selection [:tab-id :frame-id :frame-url :document-id :list-kind])))
 
 (defn popup-channel-token [url]
   (try

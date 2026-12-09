@@ -7,12 +7,12 @@
                                                                is-element-hidden-by-css
                                                                is-passord-input
                                                                is-possible-username-input]]
-   [onekeepass.browser.content.constants :refer [LOGIN_PAGE NOT_LOGIN_PAGE
-                                                 PASSWORD]]
+   [onekeepass.browser.content.constants :refer [LOGIN_PAGE NOT_LOGIN_PAGE]]
    [onekeepass.browser.content.context :as context :refer [get-input-field-info
                                                            get-password-input
                                                            get-username-input]]
    [onekeepass.browser.content.inject.input-field-okp-icon :as input-field-okp-icon]
+   [onekeepass.browser.content.otp-signals :as otp-signals]
    [onekeepass.browser.content.signals :as signals :refer [classify-form]]
    [onekeepass.browser.content.events.messaging :as messaging-event]
    [onekeepass.browser.common.utils :as u]))
@@ -87,10 +87,11 @@
     (doseq [input all-inputs]
       #_(okp-console-log "Checking input element:" input)
 
-      ;; Only input is of 'password' type is considered
-      (when (= (j/get input :type) PASSWORD)
+      ;; Only a password input is considered - type=password, or a type=text one
+      ;; that is plainly the password field (see is-disguised-password-input)
+      (when (is-passord-input input)
 
-        ;; Sometimes the password input may be hidden in the first page of login showing only 
+        ;; Sometimes the password input may be hidden in the first page of login showing only
         ;; the username field and in the next page accepting password  
 
         ;; checkVisibility call returns true if visible, false if hidden (display: none, visibility: hidden, etc.)
@@ -161,6 +162,35 @@
       (u/okp-console-log "In classify-input-non-form-page"  (clj->js user-name-inputs))
       (username-only-page user-name-inputs)))
 
+(defn- shadow-host-form
+  "The <form> enclosing the input's shadow host, if any. An input rendered inside
+   a component's shadow root has no form owner even when the component sits in a
+   <form> (e.g sf-textfield on auth.proofing.statefarm.com), so we walk up and
+   continue from each shadow root's host."
+  [input]
+  (when (instance? js/ShadowRoot (j/call input :getRootNode))
+    (loop [node (j/get input :parentNode)]
+      (cond
+        (nil? node) nil
+        (= "FORM" (j/get node :nodeName)) node
+        (instance? js/ShadowRoot node) (recur (j/get node :host))
+        :else (recur (j/get node :parentNode))))))
+
+(defn- classify-by-form [form all-relevant-inputs]
+  (let [;; At this only the value of 'container-page-type' is used ignoring the other keys
+        {:keys [container-page-type] :as _form-classification} (classify-form form)
+        relevant-inputs (find-relevant-input-infos all-relevant-inputs)]
+
+    (okp-console-log "Form signals detected " (clj->js _form-classification))
+
+    {:container-page-type container-page-type
+     :relevant-inputs relevant-inputs}))
+
+(defn- reddit-page? [url]
+  (boolean
+   (when-let [host (try (j/get (js/URL. url) :hostname) (catch :default _ nil))]
+     (re-find #"(^|\.)reddit\.com$" host))))
+
 (defn- classify-input-page
   "Identifies the page whether it is login or signup page or neither based on the input password field
    The arg 'password-input' is a password type input
@@ -172,18 +202,13 @@
         form-action (j/get password-input :formAction)]
     (cond
       (not (nil? form))
-      (let [;; At this only the value of 'container-page-type' is used ignoring the other keys 
-            {:keys [container-page-type] :as _form-classification} (classify-form form)
-            relevant-inputs (find-relevant-input-infos all-relevant-inputs)]
-
-        (okp-console-log "Form signals detected " (clj->js _form-classification))
-
-        {:container-page-type container-page-type
-         :relevant-inputs relevant-inputs})
+      (classify-by-form form all-relevant-inputs)
 
       ;; In case of reddit, password and user name inputs are under diffrent shadow root parent
       ;; So we need to to this way. Here we are assuming, the page is login page as find a password input
-      (= form-action "https://www.reddit.com/")
+      ;; Matched on the host: the login modal opens on any reddit page, and reddit
+      ;; adds query params such as ?rdt=37474, so the page URL is rarely just "/".
+      (reddit-page? form-action)
       {:container-page-type :login
        :relevant-inputs (find-relevant-input-infos all-relevant-inputs)}
 
@@ -191,16 +216,25 @@
       ;; E.g BOA
       ;; There are some sites that may not use 'form' as parent to relevant inputs and for now a simple fn is used to determine 
       ;; the page type by just using user name input.      
-      (let [{:keys [container-page-type username-input _message] :as _form-classification} (classify-input-non-form-page password-input) #_(classify-input-non-form-page all-inputs)]
+      (let [{:keys [container-page-type username-input _message] :as _form-classification} (classify-input-non-form-page password-input) #_(classify-input-non-form-page all-inputs)
+            host-form (when (not= container-page-type LOGIN_PAGE)
+                        (shadow-host-form password-input))]
 
         #_(when-not (nil? _message)
             (okp-println "classify-input-non-form-page message " _message))
 
         (okp-console-log "Non form signals detected "  (clj->js _form-classification))
 
-        {:container-page-type container-page-type
-         :relevant-inputs (if-not (nil? username-input)
-                            [(create-input-info username-input) (create-input-info password-input)] [(create-input-info password-input)])}))))
+        ;; The parent walk above stops at the top of the password input's shadow
+        ;; root, so when each field is its own component (username and password in
+        ;; separate shadow roots) it finds no username field. The form around the
+        ;; components is then classified instead. Tried only after the walk fails,
+        ;; so shadow-DOM logins it already handles are unchanged.
+        (if host-form
+          (classify-by-form host-form all-relevant-inputs)
+          {:container-page-type container-page-type
+           :relevant-inputs (if-not (nil? username-input)
+                              [(create-input-info username-input) (create-input-info password-input)] [(create-input-info password-input)])})))))
 
 (defn- group-inputs-by-form
   "Groups a collection of HTML input elements by their containing form.
@@ -231,37 +265,42 @@
    The arg 'fields' are previously filtered text or email inputs
    Returns a map identifying the page type and any relevant input
   "
-  ([filtered-text-input-fields]
-   (u/okp-console-log "User name only page "  (clj->js filtered-text-input-fields))
-   (cond
-     (= (count filtered-text-input-fields) 0)
-     {:container-page-type NOT_LOGIN_PAGE
-      :username-input nil
-      :message "No valid username field is found"}
+  ([text-input-fields]
+   ;; A 2FA code field is never a username field. Without this a page with a lone
+   ;; code box and a 'Sign in' button reads as a username-only login page
+   (let [filtered-text-input-fields (filterv #(not (or (otp-signals/code-input? %)
+                                                       (otp-signals/split-box-input? %)))
+                                             text-input-fields)]
+     (u/okp-console-log "User name only page "  (clj->js filtered-text-input-fields))
+     (cond
+       (= (count filtered-text-input-fields) 0)
+       {:container-page-type NOT_LOGIN_PAGE
+        :username-input nil
+        :message "No valid username field is found"}
 
-     ;; We found one potential user name field
-     (= (count filtered-text-input-fields) 1)
-     (let [input (nth filtered-text-input-fields 0)
-           login? (signals/is-input-action-login input)
-           signup? (signals/is-input-action-signup input)
-           username-field? (or (is-possible-username-input input) login?)
-           container-type (if (and (not signup?) username-field?) LOGIN_PAGE NOT_LOGIN_PAGE)]
-       {:container-page-type container-type
-        :username-input input})
+       ;; We found one potential user name field
+       (= (count filtered-text-input-fields) 1)
+       (let [input (nth filtered-text-input-fields 0)
+             login? (signals/is-input-action-login input)
+             signup? (signals/is-input-action-signup input)
+             username-field? (or (is-possible-username-input input) login?)
+             container-type (if (and (not signup?) username-field?) LOGIN_PAGE NOT_LOGIN_PAGE)]
+         {:container-page-type container-type
+          :username-input input})
 
-     ;; When we find mutiple text/email type inputs, need to find any one that can be used as login user name
-     ;; e.g Coursera
-     :else
-     (let [input (first (filter (fn [input] (is-possible-username-input input)) filtered-text-input-fields))]
-       (if input
-         (let [login? (signals/is-input-action-login input)
-               container-type (if login? LOGIN_PAGE NOT_LOGIN_PAGE)]
-           {:container-page-type container-type
-            :username-input input})
-         {:container-page-type NOT_LOGIN_PAGE
-          :username-input nil
-          ;; This means we do not know which input field a username field among the many text inputs
-          :message "More than one input is found"}))))
+       ;; When we find mutiple text/email type inputs, need to find any one that can be used as login user name
+       ;; e.g Coursera
+       :else
+       (let [input (first (filter (fn [input] (is-possible-username-input input)) filtered-text-input-fields))]
+         (if input
+           (let [login? (signals/is-input-action-login input)
+                 container-type (if login? LOGIN_PAGE NOT_LOGIN_PAGE)]
+             {:container-page-type container-type
+              :username-input input})
+           {:container-page-type NOT_LOGIN_PAGE
+            :username-input nil
+            ;; This means we do not know which input field a username field among the many text inputs
+            :message "More than one input is found"})))))
 
   #_([]
      ;; Look for text or email inputs in this page
@@ -354,6 +393,37 @@
 (defn- flutter-canvas-page? []
   (boolean (js/document.querySelector flutter-markers-query)))
 
+(declare identify-page)
+
+;; Some logins keep a field in the page but hidden until an earlier step is done
+;; (e.g now.hdfc.bank.in shows the password field only after the Customer ID is
+;; entered). Revealing it adds no div/form, so mutation tracking never re-runs
+;; identify-page and the field stays recorded as hidden. We watch such hidden
+;; fields and re-identify once one of them gets a box in the viewport - which
+;; covers a reveal by display:none on the field or any ancestor. A reveal by
+;; visibility or opacity alone does not change geometry and is not seen here.
+(defonce ^:private watched-hidden-inputs (js/WeakSet.))
+
+(defonce ^:private hidden-input-observer
+  (delay
+    (js/IntersectionObserver.
+     (fn [entries observer]
+       (let [revealed (->> (array-seq entries)
+                           (filter #(j/get % :isIntersecting))
+                           (map #(j/get % :target))
+                           (filter is-input-visible?))]
+         (doseq [input revealed]
+           (j/call observer :unobserve input)
+           (j/call watched-hidden-inputs :delete input))
+         (when (seq revealed)
+           (identify-page)))))))
+
+(defn- watch-hidden-inputs! [relevant-inputs]
+  (doseq [{:keys [input hidden]} relevant-inputs]
+    (when (and hidden (not (j/call watched-hidden-inputs :has input)))
+      (j/call watched-hidden-inputs :add input)
+      (j/call @hidden-input-observer :observe input))))
+
 (defn identify-page [& {:keys [root]}]
 
   (okp-println "Trying to identify the page as Login or not")
@@ -389,6 +459,7 @@
 
         (when (= container-page-type LOGIN_PAGE)
           (u/okp-console-log "Indentified the page as Login and the raw result map is" (clj->js result))
+          (watch-hidden-inputs! (:relevant-inputs result))
           (let [page-info (map->PageInfo result)
                 ;; _ (u/okp-console-log "Page-info is " (clj->js page-info))
                 user-field-found (-> page-info get-username-input boolean)
@@ -414,7 +485,7 @@
 ;; and ignore a direct (j/assoc! input :value ...); calling the native setter
 ;; updates the real DOM value so the subsequent input event is honored.
 ;; See https://stackoverflow.com/questions/40894637/how-to-programmatically-fill-input-elements-built-with-react
-(defn- native-set-input-value! [input value]
+(defn native-set-input-value! [input value]
   (let [proto (j/get-in js/window [:HTMLInputElement :prototype])
         setter (some-> (js/Object.getOwnPropertyDescriptor proto "value")
                        (j/get :set))]
@@ -433,12 +504,25 @@
 ;; the field focused, racing with the show/hide message round trip. Focus was only
 ;; ever needed for canvas frameworks like Flutter web, which identify-page already
 ;; skips as unfillable - so there is nothing here that needs it.
-(defn- fill-one-input! [input value]
+;;
+;; The input event is composed, as a real keystroke's is, so it reaches a web
+;; component that listens on its shadow host rather than on the inner <input>.
+;;
+;; We finish with blur + focusout. Many sites validate a field when it loses
+;; focus, and by the time we fill, the field already lost focus once while empty
+;; (focus moved into our entry list popup), so a "Please tell us your username"
+;; style error is showing (e.g chase.com). Without a fresh blur that stale error
+;; stays until the user clicks into the field and tabs out. Real blur does not
+;; bubble and focusout does, so we mirror that.
+(defn fill-one-input! [input value]
   (native-set-input-value! input value)
   (j/call input :dispatchEvent
           (js/InputEvent. "input" #js {:bubbles true
+                                       :composed true
                                        :inputType "insertText" :data value}))
-  (j/call input :dispatchEvent (js/Event. "change" #js {:bubbles true})))
+  (j/call input :dispatchEvent (js/Event. "change" #js {:bubbles true}))
+  (j/call input :dispatchEvent (js/FocusEvent. "blur" #js {:bubbles false :composed true}))
+  (j/call input :dispatchEvent (js/FocusEvent. "focusout" #js {:bubbles true :composed true})))
 
 ;; Our own injected overlays are custom elements whose tag name starts with OKP-
 ;; (okp-entry-list-element, okp-message-box-element, okp-input-icon). The
@@ -455,12 +539,20 @@
 ;; element rather than its host. Closed shadow roots cannot be pierced (shadowRoot
 ;; is nil), so the walk stops at the host - which is treated as acceptable for an
 ;; input whose own root is that host.
+;;
+;; A shadow root's elementFromPoint still hit-tests the whole document, so where
+;; our entry-list popup lies over the field it returns the popup, not the field
+;; under it (e.g the reddit login modal, where the popup opened from the username
+;; covers the password field). So each level skips our own elements as well.
 (defn- pierce-shadow-from [el x y]
   (loop [el el]
     (let [sr (and el (j/get el :shadowRoot))]
       (if (nil? sr)
         el
-        (let [inner (j/call sr :elementFromPoint x y)]
+        (let [inner (->> (j/call sr :elementsFromPoint x y)
+                         array-seq
+                         (remove own-extension-element?)
+                         first)]
           (if (or (nil? inner) (= inner el))
             el
             (recur inner)))))))
@@ -544,7 +636,7 @@
 ;; still be visible (checkVisibility + opacity) and not covered by an overlay.
 ;; Defeats the transparent / off-screen / overlaid login-form trick where a
 ;; credential would otherwise be written into a field the user cannot see.
-(defn- safe-to-fill? [input]
+(defn safe-to-fill? [input]
   (and (is-input-visible? input)
        (input-unobscured? input)))
 
@@ -573,7 +665,13 @@
 
       (when-some [input (context/password-in-page)]
         (if (safe-to-fill? input)
-          (fill-one-input! input password)
+          (do
+            ;; A disguised password field is still type=text; switch it the way
+            ;; the page's own focus handler would, so the password is not shown
+            ;; in clear text after the fill.
+            (when (common-ui/is-disguised-password-input input)
+              (j/assoc! input :type "password"))
+            (fill-one-input! input password))
           (reset! skipped? true)))
       (finally
         (input-field-okp-icon/set-suppress-listeners! false)))

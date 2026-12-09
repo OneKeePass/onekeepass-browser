@@ -9,6 +9,16 @@
         "description": "Indicates that the extension is connected to the main installed OneKeePass app"
     },
 
+    "popupNoDbAvailable": {
+        "message": "No database is open, or all open databases are locked. Open or unlock a browser connection enabled database in OneKeePass to fill logins",
+        "description": "Status line on the connected toolbar popup when the app has no open and unlocked browser connection enabled database"
+    },
+
+    "popupNoMatchingEntry": {
+        "message": "No entry matches this site",
+        "description": "Status line on the connected toolbar popup when no entry in the open databases matches the current page"
+    },
+
     "redetectLoginFields": {
         "message": "Redetect login fields",
         "description": "Button on the connected popup that re-scans the current page for login fields"
@@ -29,6 +39,26 @@
         "description":"Tells the user how to make this login URL match an entry"
     },
 
+    "inputIconTooltip": {
+        "message":"OneKeePass - click to show entries",
+        "description":"Tooltip of the OneKeePass icon on a login field when it has entries to show"
+    },
+
+    "inputIconTooltipNoDb": {
+        "message":"OneKeePass - open a browser connection enabled database. Click for details",
+        "description":"Tooltip of the greyed OneKeePass icon on a login field when no browser connection enabled database is open"
+    },
+
+    "inputIconTooltipNoMatch": {
+        "message":"OneKeePass - no matching entry for this site. Click for details",
+        "description":"Tooltip of the greyed OneKeePass icon on a login field when no entry matches the site"
+    },
+
+    "inputIconTooltipNotConnected": {
+        "message":"OneKeePass - not connected to the app. Click to connect",
+        "description":"Tooltip of the greyed OneKeePass icon on a login field when the extension is not connected to the OneKeePass app"
+    },
+
     "fieldsNotFilled": {
         "message":"Some fields were not filled because they are hidden or covered",
         "description":"Shown when a login field is skipped during autofill for safety"
@@ -46,5 +76,96 @@
     "useBrowserPasskey": {
         "message": "Use browser passkey",
         "description": "Continue the WebAuthn request in the browser to use a security key, phone or another provider."
+    },
+
+    "cancel": {
+        "message": "Cancel",
+        "description": "Button that cancels the current step or action"
+    },
+
+    "next": {
+        "message": "Next",
+        "description": "Button that goes to the next step"
+    },
+
+    "goBack": {
+        "message": "Go Back",
+        "description": "Button that returns to the previous step"
+    },
+
+    "passkeySave": {
+        "message": "Save Passkey",
+        "description": "Title of the passkey save popup and its button that saves the passkey"
+    },
+
+    "passkeySite": {
+        "message": "Site: $SITE$",
+        "description": "The site the passkey is saved for, below the passkey save popup's title",
+        "placeholders": {
+            "site": {
+                "content": "$1",
+                "example": "webauthn.io"
+            }
+        }
+    },
+
+    "passkeySelectDatabase": {
+        "message": "Select database:",
+        "description": "Label above the list of open databases to save a new passkey in"
+    },
+
+    "passkeyChooseGroup": {
+        "message": "Choose Group",
+        "description": "Title of the passkey save step that picks the group"
+    },
+
+    "passkeySelectOrCreateGroup": {
+        "message": "Select or create a group:",
+        "description": "Label above the list of groups to save a new passkey in"
+    },
+
+    "passkeyNewGroup": {
+        "message": "+ New group…",
+        "description": "First row of the group list: creates a new group for the passkey"
+    },
+
+    "passkeyGroupName": {
+        "message": "Group name",
+        "description": "Placeholder of the name field of a new group"
+    },
+
+    "passkeyChooseEntry": {
+        "message": "Choose Entry",
+        "description": "Title of the passkey save step that picks the entry"
+    },
+
+    "passkeySelectOrCreateEntry": {
+        "message": "Select or create an entry:",
+        "description": "Label above the list of entries to save a new passkey in"
+    },
+
+    "passkeyNewEntry": {
+        "message": "+ New entry…",
+        "description": "First row of the entry list: creates a new entry for the passkey"
+    },
+
+    "passkeyEntryName": {
+        "message": "Entry name",
+        "description": "Placeholder of the name field of a new entry"
+    },
+
+    "passkeyCancelCreation": {
+        "message": "Cancel passkey creation?",
+        "description": "Asks the user to confirm that the passkey is not saved"
+    },
+
+    "passkeySaving": {
+        "message": "Saving passkey…",
+        "description": "Shown while the app saves the passkey"
+    },
+
+    "passkeySaved": {
+        "message": "Passkey saved!",
+        "description": "Shown when the passkey was saved"
     }
 }

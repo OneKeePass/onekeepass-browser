@@ -7,6 +7,7 @@
                                                          CONTENT_LOGIN_FIELDS_IDENTIFIED
                                                          CONTENT_SCRIPT_LOADING
                                                          CUSTOM_ICON_LOADED
+                                                         ENTRY_LIST_STATUS
                                                          ENTRY_SELECTED
                                                          GET_CUSTOM_ICON
                                                          GET_ENTRY_LIST
@@ -20,6 +21,7 @@
                                                          OKP_PASSKEY_GET
                                                          OKP_PASSKEY_REJECT
                                                          OKP_PASSKEY_RESOLVE_CREATE
+                                                         OTP_FILL_SUPPORT
                                                          OKP_PASSKEY_RESOLVE_GET
                                                          PASSKEY_CREATE_CANCELLED
                                                          PASSKEY_CREATE_CONFIRMED
@@ -29,9 +31,11 @@
                                                          PASSKEY_DB_CHOSEN
                                                          PASSKEY_GROUP_CHOSEN
                                                          POPUP_ACTION
+                                                         POPUP_DB_STATUS
                                                          RECONNECT_APP
                                                          REDETECT_FIELDS
                                                          SELECTED_ENTRY_DETAIL
+                                                         SELECTED_ENTRY_OTP
                                                          SHOW_ENTRY_LIST
                                                          SHOW_PASSKEY_CREATE_POPUP
                                                          SHOW_PASSKEY_ENTRIES
@@ -77,6 +81,15 @@
          SHOW_ENTRY_LIST
          (dispatch [:matched-entries-loaded message-data])
 
+         ;; Background tells whether the login field's entry list has anything to
+         ;; show; the registered handler shows it on the okp icon
+         ENTRY_LIST_STATUS
+         (dispatch [:common/execute-message-handler ENTRY_LIST_STATUS message-data])
+
+         ;; Whether the app has anything to fill on this page, for the toolbar popup
+         POPUP_DB_STATUS
+         (dispatch [:common/execute-message-handler POPUP_DB_STATUS message-data])
+
          ;; Background sends this when the WebAuthn get flow has matching passkeys to display
          SHOW_PASSKEY_LIST
          (dispatch [:passkey-list-loaded message-data])
@@ -110,6 +123,12 @@
          (when (and (string? (:expected-fill-origin message-data))
                     (= (:expected-fill-origin message-data) (.-origin js/window.location)))
            (dispatch [:received-seleted-entry-basic-info message-data]))
+
+         ;; Bound to the frame's origin like the password reply above
+         SELECTED_ENTRY_OTP
+         (when (and (string? (:expected-fill-origin message-data))
+                    (= (:expected-fill-origin message-data) (.-origin js/window.location)))
+           (dispatch [:received-selected-entry-otp message-data]))
 
          CUSTOM_ICON_LOADED
          (dispatch [:received-custom-icon-loaded message-data])
@@ -208,7 +227,31 @@
   ([]
    (send-get-entry-list false))
   ([user-initiated?]
-   (dispatch [:send-get-entry-list user-initiated?])))
+   (dispatch [:send-get-entry-list user-initiated? :login])))
+
+(defn send-entry-list-status-query
+  "Asks only whether the login field's entry list has anything to show. Used when
+   the page focused the field itself: no list opens, the reply sets the icon's
+   status (ENTRY_LIST_STATUS)"
+  []
+  (dispatch [:send-get-entry-list false :login true]))
+
+(defn send-get-otp-entry-list
+  "As send-get-entry-list, for a 2FA code field: asks for the site's entries that
+   have a TOTP code"
+  [user-initiated?]
+  (dispatch [:send-get-entry-list user-initiated? :otp]))
+
+(defn send-otp-fill-support-query
+  "Asks the background whether the connected app can fill 2FA codes.
+   'on-response' is called with true or false; no answer counts as false"
+  [on-response]
+  (js/chrome.runtime.sendMessage
+   (clj->js {:message-type OTP_FILL_SUPPORT})
+   (fn [response]
+     ;; Touching lastError avoids 'Unchecked runtime.lastError' console noise
+     (let [_ js/chrome.runtime.lastError]
+       (on-response (boolean (and response (j/get response :supported))))))))
 
 (defn send-entry-selected [db-key entry-uuid]
   (dispatch [:send-entry-selected db-key entry-uuid @(subscribe [:selection-id])])
@@ -310,9 +353,11 @@
 
 (reg-event-fx
  :send-get-entry-list
- (fn [{:keys [_db]} [_event-id user-initiated?]]
-   {:fx [[:common/send-bg-message-regfx {:message-type GET_ENTRY_LIST
-                                         :user-initiated (boolean user-initiated?)}]]}))
+ (fn [{:keys [_db]} [_event-id user-initiated? list-kind status-only?]]
+   {:fx [[:common/send-bg-message-regfx (cond-> {:message-type GET_ENTRY_LIST
+                                                 :user-initiated (boolean user-initiated?)}
+                                          (= list-kind :otp) (assoc :list-kind "otp")
+                                          status-only? (assoc :status-only true))]]}))
 
 ;; Sends a message to the background to get basic entry detail for the selected entry uuid
 (reg-event-fx
@@ -432,7 +477,9 @@
             (assoc :no-matching-entries false)
             (assoc :fields-not-filled false)
             (assoc-in [:no-matching-recent-url] nil))
-    :fx [[:execute-message-handler-regfx [(get-in db [:message-handlers message-type]) nil]]]}))
+    :fx [[:execute-message-handler-regfx [(get-in db [:message-handlers message-type]) nil]]
+         ;; A list is shown, so the icon is back to its normal look
+         [:execute-message-handler-regfx [(get-in db [:message-handlers ENTRY_LIST_STATUS]) {:reason "available"}]]]}))
 
 ;; Called on receiving SHOW_PASSKEY_LIST from the background (WebAuthn get flow).
 ;; Stores passkey summaries under the shared :matched-entries key and calls the
@@ -512,6 +559,11 @@
  (fn [{:keys [db]} [_event-id {:keys [message-type basic-entry-info]}]]
    {;; :db (-> db (assoc :seleted-entry-basic-info basic-entry-info))
     :fx [[:execute-message-handler-regfx [(get-in db [:message-handlers message-type]) basic-entry-info]]]}))
+
+(reg-event-fx
+ :received-selected-entry-otp
+ (fn [{:keys [db]} [_event-id {:keys [message-type otp-code]}]]
+   {:fx [[:execute-message-handler-regfx [(get-in db [:message-handlers message-type]) otp-code]]]}))
 
 (reg-event-fx
  :received-custom-icon-loaded

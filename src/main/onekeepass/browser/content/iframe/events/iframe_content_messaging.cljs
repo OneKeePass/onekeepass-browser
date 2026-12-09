@@ -19,6 +19,7 @@
                                                          PASSKEY_DB_CHOSEN
                                                          PASSKEY_GROUP_CHOSEN
                                                          POPUP_ACTION
+                                                         POPUP_DB_STATUS
                                                          RECONNECT_APP
                                                          REDETECT_FIELDS
                                                          SHOW_ENTRY_LIST
@@ -46,6 +47,9 @@
     (condp = message-type
       POPUP_ACTION
       (dispatch [:iframe-popup-action/message-received message-data])
+
+      POPUP_DB_STATUS
+      (dispatch [:iframe-popup-db-status/message-received message-data])
 
       ;; All messages are sent from content script using this message type instead of NO_BROWSER_ENABLED_DB etc
       MSG_BOX_MESSAGE
@@ -319,6 +323,22 @@
    {:connection-state (get-in db [:iframe :connection-state])
     :association-id (get-in db [:iframe :association-id])
     :association-rejected (get-in db [:iframe :association-rejected])}))
+
+(defn popup-db-status
+  "The app's answer on whether there is anything to fill on the page: nil until it
+   arrives, then \"available\", \"no-db\" or \"no-match\""
+  []
+  (subscribe [:iframe-popup-db-status]))
+
+(reg-event-fx
+ :iframe-popup-db-status/message-received
+ (fn [{:keys [db]} [_event_id {:keys [reason]}]]
+   {:db (assoc-in db [:iframe :popup-db-status] reason)}))
+
+(reg-sub
+ :iframe-popup-db-status
+ (fn [db]
+   (get-in db [:iframe :popup-db-status])))
 
 (defn site-disable-info
   "Provides the data for the main popup's 'Disable/Enable on this site' section"

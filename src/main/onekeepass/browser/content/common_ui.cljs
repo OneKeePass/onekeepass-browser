@@ -50,6 +50,15 @@
       (or (.test regex-utils/login-action-combined-regex formAction)
           (.test regex-utils/login-action-combined-regex baseURI))))
 
+;; navigator.userActivation is true for a few seconds after the user clicked, tapped
+;; or pressed a key in this page, and false when the page moved focus on its own
+;; (autofocus or a .focus() call on load). A browser without it is taken as active,
+;; which keeps the behaviour from before this check
+(defn user-activated? []
+  (if-some [activation (j/get js/navigator :userActivation)]
+    (boolean (j/get activation :isActive))
+    true))
+
 (defn is-element-hidden-by-css [^js/Element element]
   ;; css is CSSStyleDeclaration obj
   ;; Throws exception if element is not valid 'Element'
@@ -106,8 +115,32 @@
   [input]
   (and (= (.-type input) PASSWORD) (or (.-hidden input) (.-disabled input))))
 
+;; "password" anywhere, or a short form standing alone between non-letters
+;; (pf.pass, user-pwd, passcode) - so 'passport' or 'bypass_count' do not match.
+(def ^:private password-hint-regex
+  #"password|(^|[^a-z])(pass|passwd|pwd|passcode)($|[^a-z])")
+
+(defn- password-hint? [s]
+  (and (string? s) (boolean (re-find password-hint-regex (str/lower-case s)))))
+
+(defn is-disguised-password-input
+  "True for a type=text input that is really the password field. Some login pages
+   keep the password input as type=text and only switch it to type=password in
+   their own focus handler, so autofill does not see a password field
+   (e.g apias.vsp.com: id=password, name=pf.pass, onfocus=\"this.type='password'\")."
+  [input]
+  (and (= (j/get input :type) "text")
+       (boolean (some password-hint?
+                      [(j/get input :id)
+                       (j/get input :name)
+                       (j/get input :placeholder)
+                       (j/call input :getAttribute "aria-label")
+                       (j/call input :getAttribute "autocomplete")
+                       (input-label-text input)]))))
+
 (defn is-passord-input [input]
-  (= (j/get input :type) PASSWORD))
+  (or (= (j/get input :type) PASSWORD)
+      (is-disguised-password-input input)))
 
 (defn is-hidden-text-input
   [input]
